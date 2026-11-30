@@ -651,13 +651,15 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
         return self._pool
 
     def terminate(self):
+        actually_terminating = self._pool is not None
         # Make sure all threads are shutdown, so they won't set any more
         # limits:
         super().terminate()
-        # Next, restore limits:
-        self._thread_limiter.restore_original_limits()
-        # And then check if we can release ownership of OpenBLAS-pthreads:
-        CONTROLLING_THREAD_OWNERSHIP.decrement()
+        if actually_terminating:
+            # Next, restore limits:
+            self._thread_limiter.restore_original_limits()
+            # And then check if we can release ownership of OpenBLAS-pthreads:
+            CONTROLLING_THREAD_OWNERSHIP.decrement()
 
 
 @dataclass

@@ -29,6 +29,11 @@ import pytest
 import threadpoolctl
 from threadpoolctl import ThreadpoolController, threadpool_info
 
+try:
+    from threadpoolctl import CONTROLLING_THREAD_OWNERSHIP
+except ImportError:
+    CONTROLLING_THREAD_OWNERSHIP = None
+
 import joblib
 from joblib import _parallel_backends, dump, load, parallel
 from joblib._multiprocessing_helpers import mp
@@ -2646,3 +2651,18 @@ def test_set_env_initializer(request) -> None:
     assert os.environ[k1] == "C"
     assert os.environ[k2] == "D"
     assert mylist == [123]
+
+
+@with_multiprocessing
+@pytest.mark.skipif(CONTROLLING_THREAD_OWNERSHIP is None, reason="old threadpoolctl")
+def test_threading_backend_shutdown_on_error():
+    """Shutting down the threaded backend with error doesn't over-terminate."""
+
+    def fail():
+        raise ValueError("boom")
+
+    try:
+        Parallel(n_jobs=2, backend="threading")(delayed(fail)() for _ in range(2))
+    except ValueError:
+        pass
+    assert CONTROLLING_THREAD_OWNERSHIP.count == 0
