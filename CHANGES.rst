@@ -69,6 +69,9 @@ In Development
   splitting used by workers to limit OpenMP and BLAS libraries.
   https://github.com/joblib/joblib/pull/1871
 
+- The sequential backend now applies ``inner_max_num_threads`` correctly.
+  https://github.com/joblib/joblib/pull/1871
+
 - Dropped support for Python 3.10, which is now end-of-life. NumPy and
   Distributed minimum supported versions were also increased to the oldest
   versions that support 3.11.

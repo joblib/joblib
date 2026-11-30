@@ -35,7 +35,6 @@ from ._parallel_backends import (
     ParallelBackendBase,  # noqa
     SequentialBackend,
     ThreadingBackend,
-    _get_threadpool_controller,
     cpu_count,  # noqa
     set_thread_local_cpu_limit,  # noqa
 )
@@ -1908,13 +1907,7 @@ class Parallel(Logger):
         This simplifies the traceback in case of errors and reduces the
         overhead of calling sequential tasks with `joblib`.
         """
-        limiter = None
         try:
-            # This makes relevant libraries respect cgroups, for example:
-            tp_controller = _get_threadpool_controller()
-            limiter = tp_controller.limit(
-                limits=self._backend._n_threads_for_worker_external_libs(n_jobs=1)
-            )
             self._iterating = True
             self._original_iterator = iterable
             batch_size = self._get_batch_size()
@@ -1945,9 +1938,6 @@ class Parallel(Logger):
             self._aborted = True
             raise
         finally:
-            # limiter might be None if instantiating it failed.
-            if limiter is not None:
-                limiter.restore_original_limits()
             self._running = False
             self._iterating = False
             self._original_iterator = None

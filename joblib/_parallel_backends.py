@@ -386,9 +386,13 @@ class SequentialBackend(ParallelBackendBase):
     supports_timeout = False
     supports_retrieve_callback = False
     supports_sharedmem = True
+    _thread_limiter = None
 
     def configure(self, *args, **kwargs):
         result = super().configure(*args, **kwargs)
+        self._thread_limiter = _get_threadpool_controller().limit(
+            limits=self._n_threads_for_worker_external_libs(n_jobs=1)
+        )
         CONTROLLING_THREAD_OWNERSHIP.increment()
         return result
 
@@ -415,7 +419,10 @@ class SequentialBackend(ParallelBackendBase):
 
     def terminate(self):
         result = super().terminate()
-        CONTROLLING_THREAD_OWNERSHIP.decrement()
+        if self._thread_limiter is not None:
+            self._thread_limiter.restore_original_limits()
+            CONTROLLING_THREAD_OWNERSHIP.decrement()
+            self._thread_limiter = None
         return result
 
 
@@ -609,7 +616,12 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
         n_jobs = self.effective_n_jobs(n_jobs)
         if n_jobs == 1:
             # Avoid unnecessary overhead and use sequential backend instead.
-            raise FallbackToBackend(SequentialBackend(nesting_level=self.nesting_level))
+            raise FallbackToBackend(
+                SequentialBackend(
+                    nesting_level=self.nesting_level,
+                    inner_max_num_threads=self.inner_max_num_threads,
+                )
+            )
 
         self._threadpool_controller = _get_threadpool_controller()
         # Calculate how many cores a worker will get:
@@ -755,7 +767,12 @@ class MultiprocessingBackend(PoolManagerMixin, AutoBatchingMixin, ParallelBacken
         """Build a process or thread pool and return the number of workers"""
         n_jobs = self.effective_n_jobs(n_jobs)
         if n_jobs == 1:
-            raise FallbackToBackend(SequentialBackend(nesting_level=self.nesting_level))
+            raise FallbackToBackend(
+                SequentialBackend(
+                    nesting_level=self.nesting_level,
+                    inner_max_num_threads=self.inner_max_num_threads,
+                )
+            )
 
         memmapping_pool_kwargs = {
             **self.backend_kwargs,
@@ -800,7 +817,12 @@ class LokyBackend(AutoBatchingMixin, ParallelBackendBase):
         """Build a process executor and return the number of workers"""
         n_jobs = self.effective_n_jobs(n_jobs)
         if n_jobs == 1:
-            raise FallbackToBackend(SequentialBackend(nesting_level=self.nesting_level))
+            raise FallbackToBackend(
+                SequentialBackend(
+                    nesting_level=self.nesting_level,
+                    inner_max_num_threads=self.inner_max_num_threads,
+                )
+            )
 
         memmapping_executor_kwargs = {
             **self.backend_kwargs,
