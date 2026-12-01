@@ -23,6 +23,13 @@ can be spread over 2 CPUs using the following::
     >>> Parallel(n_jobs=2)(delayed(sqrt)(i ** 2) for i in range(10))
     [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
 
+When the input is a generator and its task count is known, pass
+``n_tasks`` to the call for verbose progress reporting::
+
+    >>> tasks = (delayed(sqrt)(i ** 2) for i in range(3))
+    >>> Parallel(n_jobs=2, verbose=1)(tasks, n_tasks=3)
+    [0.0, 1.0, 2.0]
+
 The output can be a generator that yields the results as soon as they're
 available, even if the subsequent tasks aren't completed yet. The order
 of the outputs always matches the order the inputs have been submitted with::

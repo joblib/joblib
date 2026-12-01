@@ -408,6 +408,39 @@ def test_parallel_pretty_print(backend, n_jobs):
     assert len(lens) == 1
 
 
+@parametrize("hint", [2, 5])
+def test_generator_progress_hint(hint, capsys):
+    runner = Parallel(n_jobs=1, verbose=100)
+    assert runner((delayed(square)(i) for i in range(3)), n_tasks=hint) == [0, 1, 4]
+    lines = capsys.readouterr().out.splitlines()
+    assert any(f"out of {hint} " in line for line in lines[:-1])
+    assert "3 out of 3" in lines[-1]
+
+    # A hint belongs to an individual call, not to the reusable Parallel object.
+    runner((delayed(square)(i) for i in range(3)))
+    assert "out of" not in capsys.readouterr().out.splitlines()[0]
+
+
+def test_invalid_progress_hint_leaves_parallel_reusable():
+    runner = Parallel(n_jobs=1)
+    with raises(ValueError, match="n_tasks"):
+        runner(iter(()), n_tasks=-1)
+    assert runner(iter(()), n_tasks=0) == []
+
+
+def test_progress_hint_with_threaded_generator():
+    runner = Parallel(n_jobs=2, backend="threading", return_as="generator")
+    assert list(runner((delayed(square)(i) for i in range(4)), n_tasks=1)) == [
+        0,
+        1,
+        4,
+        9,
+    ]
+    assert runner.n_tasks == 1
+    assert list(runner([delayed(square)(3)], n_tasks=10)) == [9]
+    assert runner.n_tasks == 1
+
+
 @parametrize("backend", ALL_VALID_BACKENDS)
 def test_main_thread_renamed_no_warning(backend, monkeypatch):
     # Check that no default backend relies on the name of the main thread:
