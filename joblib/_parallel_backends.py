@@ -11,7 +11,9 @@ import threading
 import warnings
 from abc import ABCMeta, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, TypedDict
+
+from threadpoolctl import threadpool_limits
 
 try:
     from threadpoolctl import CONTROLLING_THREAD_OWNERSHIP
@@ -55,21 +57,70 @@ else:
     from .pool import MemmappingPool
 
 
+class _LibLimit(TypedDict):
+    """
+    A limit for a specific threadpoolctl.LibController; uses "filepath" for
+    newer threadpoolctl, "prefix" for older.
+    """
+
+    filepath: str
+    prefix: str
+    num_threads: int
+
+
 class _MaxCores(threading.local):
     """Track the number of cores available to this thread."""
 
     _thread_limit = None
+    _threadpoolctl_limits = None
 
-    def get(self, only_physical_cores=False) -> int:
+    def get_cpu_count(self, only_physical_cores=False) -> int:
         """Number of cores available to this thread."""
         process_limit = system_cpu_count(only_physical_cores)
         if self._thread_limit is None:
             return process_limit
         return min(process_limit, self._thread_limit)
 
-    def set_thread_limit(self, cores: int) -> None:
-        """Set the maximum number of cores available to this thread."""
+    def store_overall_limit(self, cores: int) -> None:
+        """Store the maximum number of cores available to this thread."""
         self._thread_limit = cores
+
+    def split_available_cpu(self, n_jobs: int) -> int:
+        """Divide up this thread's available CPU cores among workers."""
+        return max(self.get_cpu_count() // n_jobs, 1)
+
+    def store_threadpoolctl_limits(self, limits: list[_LibLimit]):
+        """
+        Store information about the ``threadpoolctl`` limits for this thread.
+        """
+        self._threadpoolctl_limits = limits
+
+    def split_threadpoolctl_limits(
+        self, n_jobs: int, for_worker_thread: bool = False
+    ) -> list[_LibLimit]:
+        """Get the ``threadpoolctl`` limits for worker threads/processes.
+
+        The result can be passed to ``threadpool_limits()``.
+        """
+        cores = self.get_cpu_count()
+        if self._threadpoolctl_limits is None:
+            controller = _get_threadpool_controller()
+            return [
+                {
+                    "prefix": lib.prefix,
+                    "filepath": lib.filepath,
+                    "num_threads": min(lib.get_num_threads(), cores),
+                }
+                for lib in controller.lib_controllers
+                if (not for_worker_thread)
+                # Method is only present in threadpoolctl or later:
+                or getattr(lib, "should_be_set_in_worker_threads", lambda: True)()
+            ]
+        else:
+            result = [d.copy() for d in self._threadpoolctl_limits]
+            for d in result:
+                d["num_threads"] = min(d["num_threads"], cores)
+            return result
 
 
 _MAX_CORES = _MaxCores()
@@ -94,7 +145,7 @@ def cpu_count(only_physical_cores=False, process_wide=False) -> int:
     """
     if process_wide:
         return system_cpu_count(only_physical_cores=only_physical_cores)
-    return _MAX_CORES.get(only_physical_cores)
+    return _MAX_CORES.get_cpu_count(only_physical_cores)
 
 
 def set_thread_local_cpu_limit(num_cores: int) -> None:
@@ -105,19 +156,7 @@ def set_thread_local_cpu_limit(num_cores: int) -> None:
     will want to call this in each worker's initializer function, dividing up
     the cores available in the parent threads.
     """
-    _MAX_CORES.set_thread_limit(num_cores)
-
-
-def _split_up_cores(total_cores: int, n_jobs: int) -> int:
-    """Divide up cores between workers.
-
-    Given the total number of cores and a number of workers, come up with a
-    reasonable number of cores per worker.
-
-    At the moment this just does ``total_cores // n_jobs`` but a better
-    heuristic might someday be used instead.
-    """
-    return max(total_cores // n_jobs, 1)
+    _MAX_CORES.store_overall_limit(num_cores)
 
 
 class ParallelBackendBase(metaclass=ABCMeta):
@@ -150,11 +189,12 @@ class ParallelBackendBase(metaclass=ABCMeta):
         self.inner_max_num_threads = inner_max_num_threads
         self.backend_kwargs = backend_kwargs
 
+    # Env vars for BLAS or OpenMP do not get set, since we rely on
+    # threadpoolctl initializer for that. They might get passed through from
+    # parent process, but if they are set they will always be higher than
+    # threadpoolctl limits set via initializer, and the latter happens later
+    # on, so will override it.
     MAX_NUM_THREADS_VARS = [
-        "OMP_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-        "MKL_NUM_THREADS",
-        "BLIS_NUM_THREADS",
         "VECLIB_MAXIMUM_THREADS",
         "NUMBA_NUM_THREADS",
         "NUMEXPR_NUM_THREADS",
@@ -324,7 +364,7 @@ class ParallelBackendBase(metaclass=ABCMeta):
         """
         explicit_n_threads = self.inner_max_num_threads
         if explicit_n_threads is None:
-            return _split_up_cores(cpu_count(), n_jobs)
+            return _MAX_CORES.split_available_cpu(n_jobs)
         else:
             return explicit_n_threads
 
@@ -340,7 +380,7 @@ class ParallelBackendBase(metaclass=ABCMeta):
         # it is given. Else, default to cpu_count // n_jobs.
         inner_num_threads = self.inner_max_num_threads
         if inner_num_threads is None:
-            inner_num_threads = _split_up_cores(cpu_count(), n_jobs)
+            inner_num_threads = max(cpu_count() // n_jobs, 1)
 
         env = {}
         for var in self.MAX_NUM_THREADS_VARS:
@@ -626,9 +666,12 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
 
         # Calculate how many cores a worker will get:
         self._worker_cores_per_thread = self._n_threads_for_worker_external_libs(n_jobs)
+        self._threadpoolctl_limits_for_workers = _MAX_CORES.split_threadpoolctl_limits(
+            n_jobs, True
+        )
         self._threadpool_controller = _get_threadpool_controller()
         self._thread_limiter = self._threadpool_controller.limit(
-            limits=self._worker_cores_per_thread
+            limits=_MAX_CORES.split_threadpoolctl_limits(n_jobs)
         )
         CONTROLLING_THREAD_OWNERSHIP.increment()
         self.parallel = parallel
@@ -651,14 +694,12 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
                 # thread-local vs shared process-level threadpool limiting
                 # semantics.
                 set_thread_local_cpu_limit(self._worker_cores_per_thread)
-                # Only latest threadpoolctl has the API specifically for Python
-                # worker threads:
-                limit = getattr(
-                    self._threadpool_controller,
-                    "limit_in_worker_thread",
-                    self._threadpool_controller.limit,
+                _MAX_CORES.store_threadpoolctl_limits(
+                    self._threadpoolctl_limits_for_workers
                 )
-                limit(limits=self._worker_cores_per_thread)
+                self._threadpool_controller.limit(
+                    limits=self._threadpoolctl_limits_for_workers
+                )
 
             self._pool = ThreadPool(self._n_jobs, initializer=init)
         return self._pool
@@ -787,6 +828,7 @@ class MultiprocessingBackend(PoolManagerMixin, AutoBatchingMixin, ParallelBacken
             self._prepare_worker_env(n_jobs),
             memmapping_pool_kwargs.pop("initializer", None),
         )
+        # TODO probably need initializer that uses threadpoolctl too?
         self._pool = MemmappingPool(
             n_jobs,
             initializer=initializer,
@@ -846,6 +888,8 @@ class LokyBackend(AutoBatchingMixin, ParallelBackendBase):
             timeout=idle_worker_timeout,
             env=self._prepare_worker_env(n_jobs=n_jobs),
             context_id=parallel._id,
+            initializer=threadpool_limits,
+            initargs=(_MAX_CORES.split_threadpoolctl_limits(n_jobs),),
             **memmapping_executor_kwargs,
         )
         self.parallel = parallel

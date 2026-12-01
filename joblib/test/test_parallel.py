@@ -38,8 +38,8 @@ import joblib
 from joblib import _parallel_backends, dump, load, parallel
 from joblib._multiprocessing_helpers import mp
 from joblib._parallel_backends import (
+    _MAX_CORES,
     _SetEnvInitializer,
-    _split_up_cores,
     set_thread_local_cpu_limit,
 )
 from joblib.test.common import (
@@ -250,16 +250,8 @@ def test_negative_effective_n_jobs_affected_by_parent_pool(backend):
     (available_in_worker, available_in_worker_minus_1, cpu_count_result) = results.pop()
     assert cpu_count_result == available_in_worker
     assert available_in_worker_minus_1 == max(available_in_worker - 1, 1)
-    # See _split_up_cores() for details:
-    expected = _split_up_cores(cpu_count(), n_jobs)
+    expected = _MAX_CORES.split_available_cpu(n_jobs)
     assert available_in_worker == expected
-
-
-def test_split_up_cores():
-    """Test the heuristic for determining nested pool size."""
-    for max_cores in range(1, 100):
-        for n_jobs in range(1, max_cores + 1):
-            assert _split_up_cores(max_cores, n_jobs) == max(max_cores // n_jobs, 1)
 
 
 def _nested_leaf_task():
@@ -2371,7 +2363,7 @@ def test_threadpool_limitation_in_child_override(context, var_name):
         results = Parallel(n_jobs=2, backend="loky")(
             delayed(_get_env)(var_name) for i in range(2)
         )
-        expected = str(_split_up_cores(cpu_count(), 2))
+        expected = str(_MAX_CORES.split_available_cpu(2))
         assert results == [expected, expected]
 
         # inner max num threads overrides the default, though:
