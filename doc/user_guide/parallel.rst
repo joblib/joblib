@@ -125,8 +125,9 @@ The context manager allow to set various backend parameters:
 - ``require``: Set the requirement for the backend. Can be ``'sharedmem'``.
 - ``inner_max_num_threads``: Limit the maximum number of threads used by
   third-party libraries that manage their own C-level thread-pool. This argument
-  is only supported by backend that set the ``supports_inner_max_num_threads``
-  class attribute to ``True``, such as the ``'loky'`` backend.
+  is only supported by backends that set the ``supports_inner_max_num_threads``
+  class attribute to ``True``, such as the ``'loky'``, ``'threading'``
+  and ``'sequential'`` backend.
 - ``temp_folder, max_nbytes, mmap_mode``: Control the auto-memmapping behavior
   of the backend. See :ref:`auto_memmapping_doc` for more details.
 
@@ -287,8 +288,11 @@ allow a maximum of ``cpu_count() // n_jobs`` so that the total number of
 threads used by all the workers does not exceed the number of CPUs of the
 host.
 
-> Before 1.7.0, this behavior could be overridden in the ``'loky'`` backend by
-> setting certain environment variables. This is no longer the case as of 1.7.0.
+.. note::
+
+   Before 1.7.0, this behavior could be overridden in the ``'loky'`` backend by
+   setting certain environment variables. This is no longer the case as of
+   1.7.0.
 
 It is also possible to programmatically override the default
 number of threads using the ``inner_max_num_threads`` argument of the

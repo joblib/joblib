@@ -2104,12 +2104,14 @@ def _recursive_parallel(nesting_limit=None):
 @pytest.mark.no_cover
 @parametrize("context", [parallel_config, parallel_backend])
 @parametrize("backend", (["threading"] if mp is None else ["loky", "threading"]))
-def test_thread_bomb_mitigation(context, backend):
+def test_thread_bomb_mitigation(context, backend, monkeypatch):
     # Test that recursive parallelism raises a recursion rather than
     # saturating the operating system resources by creating a unbounded number
     # of threads.
     extra_exceptions = []
-    sys.unraisablehook = lambda arg: extra_exceptions.append(arg.exc_value)
+    monkeypatch.setattr(
+        sys, "unraisablehook", lambda arg: extra_exceptions.append(arg.exc_value)
+    )
 
     with context(backend, n_jobs=2):
         with raises(BaseException) as excinfo:
@@ -2411,7 +2413,7 @@ def test_controlling_thread_openblas_non_openmp(n_jobs):
         else:
             ok.append(openblas_lib)
     if not ok:
-        return
+        pytest.skip("No non-OpenMP-based OpenBLAS available")
 
     openblas_lib = ok[0]
 
