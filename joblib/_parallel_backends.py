@@ -610,6 +610,7 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
     supports_retrieve_callback = True
     uses_threads = True
     supports_sharedmem = True
+    _thread_limiter = None
 
     def configure(self, n_jobs=1, parallel=None, **backend_kwargs):
         """Build a process or thread pool and return the number of workers"""
@@ -623,9 +624,9 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
                 )
             )
 
-        self._threadpool_controller = _get_threadpool_controller()
         # Calculate how many cores a worker will get:
         self._worker_cores_per_thread = self._n_threads_for_worker_external_libs(n_jobs)
+        self._threadpool_controller = _get_threadpool_controller()
         self._thread_limiter = self._threadpool_controller.limit(
             limits=self._worker_cores_per_thread
         )
@@ -663,15 +664,16 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
         return self._pool
 
     def terminate(self):
-        actually_terminating = self._pool is not None
         # Make sure all threads are shutdown, so they won't set any more
         # limits:
         super().terminate()
-        if actually_terminating:
+        if self._thread_limiter is not None:
             # Next, restore limits:
             self._thread_limiter.restore_original_limits()
             # And then check if we can release ownership of OpenBLAS-pthreads:
             CONTROLLING_THREAD_OWNERSHIP.decrement()
+            self._threadpool_controller = None
+            self._thread_limiter = None
 
 
 @dataclass
