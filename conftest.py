@@ -24,11 +24,21 @@ def reset_openblas_controlling_thread():
     from threadpoolctl import OpenBLASController
 
     try:
+        from threadpoolctl import CONTROLLING_THREAD_OWNERSHIP
+    except ImportError:
+        # Not present in older threadpoolctl:
+        CONTROLLING_THREAD_OWNERSHIP = None
+
+    try:
         yield
     finally:
-        # Only added in threadpoolctl 3.8:
-        if hasattr(OpenBLASController, "clear_controlling_thread"):
-            OpenBLASController.clear_controlling_thread(force=True)
+        if CONTROLLING_THREAD_OWNERSHIP is not None:
+            if CONTROLLING_THREAD_OWNERSHIP.count != 0:
+                OpenBLASController.clear_controlling_thread(force=True)
+                raise AssertionError(
+                    "Thread ownership was not released: count is "
+                    + str(CONTROLLING_THREAD_OWNERSHIP.count)
+                )
 
 
 def pytest_collection_modifyitems(config, items):
