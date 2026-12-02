@@ -41,6 +41,21 @@ def reset_openblas_controlling_thread():
                 )
 
 
+@pytest.fixture(autouse=True)
+def ensure_threadpoolctl_limits_do_not_leak():
+    try:
+        from threadpoolctl import get_cached_controller as _get_threadpool_controller
+    except ImportError:
+        from threadpoolctl import ThreadpoolController as _get_threadpool_controller
+
+    controller = _get_threadpool_controller()
+    original = controller.info()
+    try:
+        yield
+    finally:
+        assert controller.info() == original
+
+
 def pytest_collection_modifyitems(config, items):
     skip_doctests = True
 
