@@ -2339,9 +2339,16 @@ def test_third_party_threadpool_limitation_in_child_context(
 
 @pytest.mark.thread_unsafe  # involves global mutable state in os.environ
 @with_multiprocessing
-@parametrize("var_name", ["OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"])
+@parametrize(
+    ["var_name", "lib_class"],
+    [
+        ("OPENBLAS_NUM_THREADS", threadpoolctl.OpenBLASController),
+        ("MKL_NUM_THREADS", threadpoolctl.MKLController),
+        ("OMP_NUM_THREADS", threadpoolctl.OpenMPController),
+    ],
+)
 @parametrize("context", [parallel_config, parallel_backend])
-def test_threadpool_limitation_in_child_override(context, var_name):
+def test_threadpool_limitation_in_child_override(context, var_name, lib_class):
     # Check that environment variables set by the user on the main process
     # do not have the priority.
 
@@ -2349,27 +2356,34 @@ def test_threadpool_limitation_in_child_override(context, var_name):
     if effective_n_jobs(2) == 1:
         pytest.skip("Skip test when n_jobs == 1")
 
+    if not any(
+        isinstance(lib, lib_class) for lib in ThreadpoolController().lib_controllers
+    ):
+        pytest.skip("Relevant library not loaded")
+
     # Clean up the existing executor because we change the environment of the
     # parent at runtime and it is not detected in loky intentionally.
     get_reusable_executor(reuse=True).shutdown()
 
-    def _get_env(var_name):
-        return os.environ.get(var_name)
+    def _get_limit():
+        for lib in ThreadpoolController().lib_controllers:
+            if isinstance(lib, lib_class):
+                return lib.get_num_threads()
+        return None
 
     original_var_value = os.environ.get(var_name)
     try:
         os.environ[var_name] = "16"
-        # Skip this test if numpy is not linked to a BLAS library
         results = Parallel(n_jobs=2, backend="loky")(
-            delayed(_get_env)(var_name) for i in range(2)
+            delayed(_get_limit)() for _ in range(2)
         )
-        expected = str(_MAX_CORES.split_available_cpu(2))
+        expected = _MAX_CORES.split_available_cpu(2)
         assert results == [expected, expected]
 
         # inner max num threads overrides the default, though:
         with context("loky", inner_max_num_threads=1):
-            results = Parallel(n_jobs=2)(delayed(_get_env)(var_name) for i in range(2))
-        assert results == ["1", "1"]
+            results = Parallel(n_jobs=2)(delayed(_get_limit)() for _ in range(2))
+        assert results == [1, 1]
 
     finally:
         if original_var_value is None:
