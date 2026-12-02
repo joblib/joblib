@@ -2369,7 +2369,12 @@ def test_threadpool_limitation_in_child_override(context, var_name, lib_class):
         for lib in ThreadpoolController().lib_controllers:
             if isinstance(lib, lib_class):
                 return lib.get_num_threads()
-        return None
+        # Apparently not loaded, so fall back to env variable:
+        result = os.environ.get(var_name, None)
+        if result is None:
+            return None
+        else:
+            return int(result)
 
     original_var_value = os.environ.get(var_name)
     try:

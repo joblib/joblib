@@ -13,7 +13,7 @@ from abc import ABCMeta, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Callable, TypedDict
 
-from threadpoolctl import threadpool_limits
+import threadpoolctl
 
 try:
     from threadpoolctl import CONTROLLING_THREAD_OWNERSHIP
@@ -388,6 +388,30 @@ class ParallelBackendBase(metaclass=ABCMeta):
         env = {}
         for var in self.MAX_NUM_THREADS_VARS:
             env[var] = str(inner_num_threads)
+
+        lib_to_var = {
+            threadpoolctl.OpenBLASController: "OPENBLAS_NUM_THREADS",
+            threadpoolctl.MKLController: "MKL_NUM_THREADS",
+            threadpoolctl.BLISController: "BLIS_NUM_THREADS",
+            threadpoolctl.OpenMPController: "OMP_NUM_THREADS",
+        }
+        # First set a reasonable default, in case we haven't loaded the library
+        # at all:
+        for var in lib_to_var.values():
+            env[var] = str(inner_num_threads)
+
+        # Then, override as needed for libraries we have loaded:
+        limits = self._n_threads_for_worker_external_libs(n_jobs)
+        if isinstance(limits, int):
+            for var in lib_to_var.values():
+                env[var] = int(limits)
+        else:
+            filepath_to_limit = {d["filepath"]: d["num_threads"] for d in limits}
+            for lib in _get_threadpool_controller().lib_controllers:
+                if lib.__class__ in lib_to_var and lib.filepath in filepath_to_limit:
+                    env[lib_to_var[lib.__class__]] = str(
+                        filepath_to_limit[lib.filepath]
+                    )
 
         if self.TBB_ENABLE_IPC_VAR not in os.environ:
             # To avoid over-subscription when using TBB, let the TBB schedulers
@@ -857,31 +881,6 @@ class MultiprocessingBackend(PoolManagerMixin, AutoBatchingMixin, ParallelBacken
         self.reset_batch_stats()
 
 
-class _LokyInitializer:
-    """Initializer for Loky worker processes
-
-    Sets threadpoolctl limits, and calls the user's initializer, if any.
-    """
-
-    def __init__(self, threadpoolctl_limits, memmapping_executor_kwargs):
-        self._user_initializer = memmapping_executor_kwargs.pop("initializer", None)
-        self._user_initargs = memmapping_executor_kwargs.pop("initargs", ())
-        self._threadpoolctl_limits = threadpoolctl_limits
-
-    def __call__(self):
-        # Set limits for OpenMP and BLAS libraries:
-        threadpool_limits(self._threadpoolctl_limits)
-
-        # Call user initializer, if any:
-        if self._user_initializer is not None:
-            self._user_initializer(*self._user_initargs)
-
-    def __eq__(self, other):
-        if not isinstance(other, self.__class__):
-            return False
-        return self.__dict__ == other.__dict__
-
-
 class LokyBackend(AutoBatchingMixin, ParallelBackendBase):
     """Managing pool of workers with loky instead of multiprocessing."""
 
@@ -922,18 +921,11 @@ class LokyBackend(AutoBatchingMixin, ParallelBackendBase):
         if idle_worker_timeout is None:
             idle_worker_timeout = self.backend_kwargs.get("idle_worker_timeout", 300)
 
-        # This may mutate memmapping_executor_kwargs to extract the
-        # initializer, if any.
-        initializer = _LokyInitializer(
-            self._n_threads_for_worker_external_libs(n_jobs), memmapping_executor_kwargs
-        )
-
         self._workers = get_memmapping_executor(
             n_jobs,
             timeout=idle_worker_timeout,
             env=self._prepare_worker_env(n_jobs=n_jobs),
             context_id=parallel._id,
-            initializer=initializer,
             **memmapping_executor_kwargs,
         )
         self.parallel = parallel
