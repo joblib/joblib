@@ -433,10 +433,15 @@ class SequentialBackend(ParallelBackendBase):
 
     def configure(self, *args, **kwargs):
         result = super().configure(*args, **kwargs)
-        self._thread_limiter = _get_threadpool_controller().limit(
-            limits=self._n_threads_for_worker_external_libs(n_jobs=1)
-        )
-        CONTROLLING_THREAD_OWNERSHIP.increment()
+        # We only want to set limits if another Parallel in this thread hasn't
+        # already done so; if it has, it wins. Interleaving Parallel isn't a
+        # great idea, but at least this way we don't have unexpected changes to
+        # limits.
+        if CONTROLLING_THREAD_OWNERSHIP.count == 0:
+            self._thread_limiter = _get_threadpool_controller().limit(
+                limits=self._n_threads_for_worker_external_libs(n_jobs=1)
+            )
+            CONTROLLING_THREAD_OWNERSHIP.increment()
         return result
 
     def effective_n_jobs(self, n_jobs):
@@ -673,11 +678,16 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
             n_jobs, True
         )
         self._threadpool_controller = _get_threadpool_controller()
-        # Necessary in order to set process-wide threadpoolctl limits:
-        self._thread_limiter = self._threadpool_controller.limit(
-            limits=self._n_threads_for_worker_external_libs(n_jobs, False)
-        )
-        CONTROLLING_THREAD_OWNERSHIP.increment()
+        # We only want to set limits if another Parallel in this thread hasn't
+        # already done so; if it has, it wins. Interleaving Parallel isn't a
+        # great idea, but at least this way we don't have unexpected changes to
+        # limits.
+        if CONTROLLING_THREAD_OWNERSHIP.count == 0:
+            # Necessary in order to set process-wide threadpoolctl limits:
+            self._thread_limiter = self._threadpool_controller.limit(
+                limits=self._n_threads_for_worker_external_libs(n_jobs, False)
+            )
+            CONTROLLING_THREAD_OWNERSHIP.increment()
         self.parallel = parallel
         self._n_jobs = n_jobs
         return n_jobs

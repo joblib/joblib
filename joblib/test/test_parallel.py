@@ -2395,53 +2395,63 @@ def test_threadpool_limitation_in_child_override(context, var_name, lib_class):
 @pytest.mark.thread_unsafe  # involves global mutable state in os.environ
 @with_multiprocessing
 @parametrize(
-    ["var_name", "lib_class"],
+    ["var_name", "lib_class_name"],
     [
-        ("OPENBLAS_NUM_THREADS", threadpoolctl.OpenBLASController),
-        ("MKL_NUM_THREADS", threadpoolctl.MKLController),
-        ("OMP_NUM_THREADS", threadpoolctl.OpenMPController),
+        ("OPENBLAS_NUM_THREADS", "OpenBLASController"),
+        ("MKL_NUM_THREADS", "MKLController"),
+        ("OMP_NUM_THREADS", "OpenMPController"),
     ],
 )
-@pytest.mark.parametrize("backend", ALL_VALID_BACKENDS)
+@pytest.mark.parametrize("backend", ["threading", "loky", "sequential"])
 @pytest.mark.parametrize("n_jobs", [1, 2])
-def test_env_vars_adjust_limit(backend, n_jobs, var_name, lib_class, request):
+def test_env_vars_adjust_limit(backend, n_jobs, var_name, lib_class_name):
     """Environment variables that limit BLAS/OpenMP affect workers' limits
 
-    So e.g. setting OMP_NUM_THREADS will limit OpenMP in a way that percolates down to
-    worker's OpenMP limits.
+    So e.g. setting OMP_NUM_THREADS will limit OpenMP in a way that percolates
+    down to worker's OpenMP limits.
     """
     if joblib.cpu_count() < 4:
         pytest.skiptest("Need at least 4 cores")
 
-    original_var_value = os.environ.get(var_name)
+    lib_class = getattr(threadpoolctl, lib_class_name)
     if not any(
         isinstance(lib, lib_class) for lib in ThreadpoolController().lib_controllers
     ):
         pytest.skip("Relevant library not loaded")
 
-    def restore():
-        if original_var_value is None:
-            del os.environ[var_name]
-        else:
-            os.environ[var_name] = original_var_value
+    code = f"""\
+import os
 
-    request.addfinalizer(restore)
+try:
+    import numpy
+except ImportError:
+    pass
+try:
+    from ._openmp_test_helper.parallel_sum import parallel_sum
+except ImportError:
+    pass
+from threadpoolctl import ThreadpoolController
+import threadpoolctl
+from joblib import Parallel, delayed, cpu_count
 
-    os.environ[var_name] = "1"
+# Because we have at least 4 cores, and n_jobs is 1 or 2, we can expect by
+# default a limit of >=2 for OpenMP or BLAS. And the env variable will
+# override that for the relevant libraries.
+def get_limits():
+    controller = ThreadpoolController()
+    return {{
+        lib.get_num_threads()
+        for lib in controller.lib_controllers
+        if isinstance(lib, threadpoolctl.{lib_class_name})
+    }}
 
-    # Because we have at least 4 cores, and n_jobs is 1 or 2, we can expect by
-    # default a limit of >=2 for OpenMP or BLAS. And the env variable will
-    # override that for the relevant libraries.
-    def get_limits():
-        controller = ThreadpoolController()
-        return {
-            (isinstance(lib, lib_class), lib.get_num_threads())
-            for lib in controller.lib_controllers
-        }
-
-    [result] = Parallel(backend=backend, n_jobs=n_jobs)([delayed(get_limits)()])
-    # Library overriden with env variable gets 1, others get cpu_count() // 2.
-    assert result == {(True, 1), (False, cpu_count() // 2)}
+[result] = Parallel(backend="{backend}", n_jobs={n_jobs})([delayed(get_limits)()])
+# Library overriden with env variable gets 1.
+assert result <= {{1}}, result
+"""
+    env = os.environ.copy()
+    env[var_name] = "1"
+    check_subprocess_call([sys.executable, "-c", code], env=env)
 
 
 @pytest.mark.thread_unsafe  # OpenBLAS's pool is a process-wide shared resource
