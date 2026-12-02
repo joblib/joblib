@@ -599,6 +599,8 @@ class MemorizedFunc(Logger):
         result itself. The reference object is small and picklable, allowing
         to send or store it easily. Call .get() on reference object to get
         result.
+        If writing the result to the built-in file system cache fails, this
+        method raises the write exception.
 
         Returns
         -------
@@ -837,7 +839,15 @@ class MemorizedFunc(Logger):
             print(format_call(self.func, args, kwargs))
 
     def _after_call(self, call_id, args, kwargs, shelving, output, start_time):
-        self.store_backend.dump_item(call_id, output, verbose=self._verbose)
+        dump_item = self.store_backend.dump_item
+        # Custom backends can implement the original dump_item signature.
+        if (
+            shelving
+            and getattr(dump_item, "__func__", None) is FileSystemStoreBackend.dump_item
+        ):
+            dump_item(call_id, output, verbose=self._verbose, raise_on_error=True)
+        else:
+            dump_item(call_id, output, verbose=self._verbose)
         duration = time.time() - start_time
         if self._verbose > 0:
             self._print_duration(duration)

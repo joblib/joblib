@@ -196,30 +196,37 @@ class StoreBackendMixin(object):
             item = numpy_pickle.load(filename, mmap_mode=mmap_mode)
         return item
 
-    def dump_item(self, call_id, item, verbose=1):
+    def _write_output_item(self, call_id, item, verbose):
+        item_path = os.path.join(self.location, *call_id)
+        if not self._item_exists(item_path):
+            self.create_location(item_path)
+        filename = os.path.join(item_path, "output.pkl")
+        if verbose > 10:
+            print("Persisting in %s" % item_path)
+
+        def write_func(to_write, dest_filename):
+            with self._open_item(dest_filename, "wb") as f:
+                numpy_pickle.dump(to_write, f, compress=self.compress)
+
+        self._concurrency_safe_write(item, filename, write_func)
+
+    def dump_item(self, call_id, item, verbose=1, *, raise_on_error=False):
         """Dump an item in the store at the id given as a list of str."""
+        if raise_on_error:
+            self._write_output_item(call_id, item, verbose)
+            return
+
         try:
-            item_path = os.path.join(self.location, *call_id)
-            if not self._item_exists(item_path):
-                self.create_location(item_path)
-            filename = os.path.join(item_path, "output.pkl")
-            if verbose > 10:
-                print("Persisting in %s" % item_path)
-
-            def write_func(to_write, dest_filename):
-                with self._open_item(dest_filename, "wb") as f:
-                    try:
-                        numpy_pickle.dump(to_write, f, compress=self.compress)
-                    except PicklingError as e:
-                        # TODO(1.5) turn into error
-                        warnings.warn(
-                            "Unable to cache to disk: failed to pickle "
-                            "output. In version 1.5 this will raise an "
-                            f"exception. Exception: {e}.",
-                            FutureWarning,
-                        )
-
-            self._concurrency_safe_write(item, filename, write_func)
+            try:
+                self._write_output_item(call_id, item, verbose)
+            except PicklingError as e:
+                # TODO(1.5) turn into error
+                warnings.warn(
+                    "Unable to cache to disk: failed to pickle "
+                    "output. In version 1.5 this will raise an "
+                    f"exception. Exception: {e}.",
+                    FutureWarning,
+                )
         except Exception as e:  # noqa: E722
             warnings.warn(
                 "Unable to cache to disk. Possibly a race condition in the "

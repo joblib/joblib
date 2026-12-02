@@ -18,12 +18,17 @@ import subprocess
 import sys
 import textwrap
 import time
+import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
 
-from joblib._store_backends import FileSystemStoreBackend, StoreBackendBase
+from joblib._store_backends import (
+    CacheWarning,
+    FileSystemStoreBackend,
+    StoreBackendBase,
+)
 from joblib.hashing import hash
 from joblib.memory import (
     _FUNCTION_HASHES,
@@ -753,6 +758,69 @@ def test_call_and_shelve(tmpdir):
         with raises(KeyError):
             result.get()
         result.clear()  # Do nothing if there is no cache.
+
+
+def test_call_and_shelve_reports_recursion_error(tmp_path):
+    def nested_dictionary(depth):
+        result = {}
+        for _ in range(depth):
+            result = {0: result}
+        return result
+
+    cached = Memory(tmp_path, verbose=0).cache(nested_dictionary)
+    depth = sys.getrecursionlimit()
+    assert cached.call_and_shelve(2).get() == {0: {0: {}}}
+
+    with pytest.warns(CacheWarning, match="recursion"):
+        result = cached(depth)
+    for _ in range(depth):
+        result = result[0]
+    assert result == {}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for _ in range(2):
+            with pytest.raises(RecursionError):
+                cached.call_and_shelve(depth)
+            assert not cached.check_call_in_cache(depth)
+
+
+def test_call_and_shelve_reports_pickling_error(tmp_path):
+    class UnpicklableResult:
+        def __reduce__(self):
+            raise pickle.PicklingError("unpicklable result")
+
+    def make_result():
+        return UnpicklableResult()
+
+    cached = Memory(tmp_path, verbose=0).cache(make_result)
+
+    with pytest.warns(CacheWarning, match="unpicklable result"):
+        warnings.simplefilter("error", FutureWarning)
+        result = cached()
+    assert isinstance(result, UnpicklableResult)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(pickle.PicklingError, match="unpicklable result"):
+            cached.call_and_shelve()
+    assert not cached.check_call_in_cache()
+
+
+def test_call_and_shelve_with_backend_returning_item(tmp_path, monkeypatch):
+    class ReturningBackend(FileSystemStoreBackend):
+        def dump_item(self, call_id, item, verbose=1):
+            super().dump_item(call_id, item, verbose)
+            return item
+
+    def make_result():
+        return ValueError("saved as a value")
+
+    monkeypatch.setitem(_STORE_BACKENDS, "return-item", ReturningBackend)
+    cached = Memory(tmp_path, backend="return-item", verbose=0).cache(make_result)
+    result = cached.call_and_shelve().get()
+    assert isinstance(result, ValueError)
+    assert result.args == ("saved as a value",)
 
 
 def test_call_and_shelve_lazily_load_stored_result(tmpdir):

@@ -60,6 +60,10 @@ In Development
   calls can reuse its cached result.
   https://github.com/joblib/joblib/pull/1897
 
+- Raise the cache write exception from ``call_and_shelve`` when the built-in
+  file system cache cannot store the result.
+  https://github.com/joblib/joblib/issues/1401
+
 - ``FileSystemStoreBackend`` (and hence ``Memory``) now stores its items using the format
   "abc/defghijklmnopqrstuvwxyzabcdef/output.pkl" instead of
   "abcdefghijklmnopqrstuvwxyzabcdef/output.pkl" in order to limit the number
