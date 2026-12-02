@@ -709,6 +709,23 @@ def test_load_array_native_byte_order(kind, order, compress, ensure_native_byte_
         assert objects.flat[0] == shared
 
 
+@with_numpy
+@parametrize("compress", [0, 3])
+def test_string_dtype_persistence(compress):
+    string_dtype = getattr(getattr(np, "dtypes", None), "StringDType", None)
+    if string_dtype is None:
+        pytest.skip("NumPy does not provide StringDType")
+
+    array = np.array(["short", "x" * 32, None], dtype=string_dtype(na_object=None))
+    stream = io.BytesIO()
+    numpy_pickle.dump(array, stream, compress=compress)
+    stream.seek(0)
+    result = numpy_pickle.load(stream)
+
+    assert result.dtype == array.dtype
+    assert result.tolist() == array.tolist()
+
+
 @parametrize("compress_tuple", [("zlib", 3), ("gzip", 3)])
 def test_compress_tuple_argument(tmpdir, compress_tuple):
     # Verify the tuple is correctly taken into account.
