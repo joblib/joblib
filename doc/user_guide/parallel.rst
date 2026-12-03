@@ -284,15 +284,15 @@ one. To cope with this problem, joblib tells supported third-party libraries
 to use a limited number of threads in workers managed by the ``'loky'``,
 ``'threading'``, and ``'sequential'`` backends, the last two since joblib 1.7.0.
 By default each worker process will have environment variables set to
-allow a maximum of ``cpu_count() // n_jobs`` so that the total number of
-threads used by all the workers does not exceed the number of CPUs of the
-host.
+allow a maximum of ``<max number of library threads> // n_jobs`` so that the total number of threads used by all the workers does not exceed the number of CPUs of the host.
 
-.. note::
+The maximum number of such libraries' threads can in some cases be overridden by
+setting the proper environment variables to the desired number of threads. This
+override is supported for the following libraries:
 
-   Before 1.7.0, this behavior could be overridden in the ``'loky'`` backend by
-   setting certain environment variables. This is no longer the case as of
-   1.7.0.
+    - OpenMP with the environment variable ``'OMP_NUM_THREADS'``,
+    - OpenBLAS with the ``'OPENBLAS_NUM_THREADS'``,
+    - MKL with the environment variable ``'MKL_NUM_THREADS'``.
 
 It is also possible to programmatically override the default
 number of threads using the ``inner_max_num_threads`` argument of the
