@@ -591,8 +591,8 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
                 continue
 
             try:
-                call_id = dirpath.stem
-                metadata = self.get_metadata(call_id)
+                call_id = basename
+                metadata = self.get_metadata(basename)
                 duration = metadata.get("duration", 0)
                 calls = metadata.get("calls", 0)
             except OSError:
