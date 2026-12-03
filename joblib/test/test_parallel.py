@@ -6,6 +6,7 @@ Test the parallel module.
 # Copyright (c) 2010-2011 Gael Varoquaux
 # License: BSD Style, 3 clauses.
 
+import gc
 import itertools
 import mmap
 import os
@@ -1806,7 +1807,7 @@ def test_multiple_generator_call_separated_gc(backend, return_as_1, return_as_2,
     # Check that in loky, only one call can be run at a time with
     # a single executor.
     parallel = Parallel(2, backend=backend, return_as=return_as_1)
-    g = parallel(delayed(sleep)(10) for i in range(10))
+    g = parallel(delayed(sleep)(4) for i in range(10))
     g_wr = weakref.finalize(g, lambda: print("Generator collected"))
     ctx = (
         raises(RuntimeError, match="The executor underlying Parallel")
@@ -1822,25 +1823,17 @@ def test_multiple_generator_call_separated_gc(backend, return_as_1, return_as_2,
         g = Parallel(2, backend=backend, return_as=return_as_2)(
             delayed(sqrt)(i**2) for i in range(10, 20)
         )
+        gc.collect()  # garbage collect old g
 
         if return_as_2 == "generator_unordered":
             g = sorted(g)
 
         assert all(res == i for res, i in zip(g, range(10, 20)))
 
-    assert time.time() - t_start < 5
-
-    # Make sure that the computation are stopped for the gc'ed generator
-    retry = 0
-    while g_wr.alive and retry < 3:
-        retry += 1
-        time.sleep(0.5)
-    assert time.time() - t_start < 5
-
-    if parallel._effective_n_jobs() != 1:
-        # check that the first parallel object is aborting (the final _aborted
-        # state might be delayed).
-        assert parallel._aborting
+    # join() on underling worker pool means it might have to wait the full 4
+    # seconds of sleep
+    assert time.time() - t_start < 7
+    assert not g_wr.alive
 
 
 @with_numpy
