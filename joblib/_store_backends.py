@@ -20,7 +20,9 @@ from .backports import concurrency_safe_rename
 from .disk import memstr_to_bytes, mkdirp, rm_subdirs
 from .logger import format_time
 
-CacheItemInfo = collections.namedtuple("CacheItemInfo", "path size last_access")
+CacheItemInfo = collections.namedtuple(
+    "CacheItemInfo", "path size last_access duration calls"
+)
 
 
 class CacheWarning(Warning):
@@ -156,6 +158,8 @@ class StoreBackendMixin(object):
     The _open_item method has to have the same signature as the builtin open
     and return a file-like object.
     """
+    def _on_load(call_id, verbose=1, timestamp=None, metadata=None):
+        pass
 
     def load_item(self, call_id, verbose=1, timestamp=None, metadata=None):
         """Load an item from the store given its id as a list of str."""
@@ -187,6 +191,8 @@ class StoreBackendMixin(object):
                 "Non-existing item (may have been "
                 "cleared).\nFile %s does not exist" % filename
             )
+
+        self._on_load(call_id, verbose=1, timestamp=None, metadata=None)
 
         # file-like object cannot be used when mmap_mode is set
         if mmap_mode is None:
@@ -314,11 +320,24 @@ class StoreBackendMixin(object):
         """Clear the whole store content."""
         self.clear_location(self.location)
 
-    def enforce_store_limits(self, bytes_limit, items_limit=None, age_limit=None):
+    def enforce_store_limits(
+        self,
+        bytes_limit,
+        items_limit=None,
+        age_limit=None,
+        sortkey="last_access"
+    ):
         """
         Remove the store's oldest files to enforce item, byte, and age limits.
+        Removes items in reverse-order of sortkey.
+        By default, removes items which were were least recently accessed.
         """
-        items_to_delete = self._get_items_to_delete(bytes_limit, items_limit, age_limit)
+        items_to_delete = self._get_items_to_delete(
+            bytes_limit,
+            items_limit,
+            age_limit,
+            sortkey
+        )
 
         for item in items_to_delete:
             if self.verbose > 10:
@@ -332,12 +351,23 @@ class StoreBackendMixin(object):
                 # the folder already.
                 pass
 
-    def _get_items_to_delete(self, bytes_limit, items_limit=None, age_limit=None):
+    def _get_items_to_delete(
+        self,
+        bytes_limit,
+        items_limit=None,
+        age_limit=None,
+        sortkey="last_access"
+    ):
         """
         Get items to delete to keep the store under size, file, & age limits.
+        Removes items in reverse-order of sortkey.
+        By default, removes items which were were least recently accessed.
         """
         if isinstance(bytes_limit, str):
             bytes_limit = memstr_to_bytes(bytes_limit)
+
+        if isinstance(sortkey, str):
+            sortkey = operator.attrgetter(sortkey)
 
         items = self.get_items()
         if not items:
@@ -370,9 +400,7 @@ class StoreBackendMixin(object):
         ):
             return []
 
-        # We want to delete first the cache items that were accessed a
-        # long time ago
-        items.sort(key=operator.attrgetter("last_access"))
+        items.sort(key=sortkey)
 
         items_to_delete = []
         size_so_far = 0
@@ -524,6 +552,12 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
         """Create object location on store"""
         mkdirp(location)
 
+    def _on_load(self, call_id, verbose=1, timestamp=None, metadata=None):
+        if metadata is None:
+            metadata = self.get_metadata(call_id)
+        metadata["calls"] = metadata.get("calls", 0) + 1
+        self.store_metadata(call_id, metadata)
+
     def get_items(self):
         """Returns the whole list of items available in the store."""
         items = []
@@ -556,7 +590,15 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
                 # directory is being cleaned by another process already
                 continue
 
-            items.append(CacheItemInfo(dirpath, dirsize, last_access))
+            try:
+                call_id = dirpath.stem
+                metadata = self.get_metadata(call_id)
+                duration = metadata.get("duration", 0)
+                calls = metadata.get("calls", 0)
+            except OSError:
+                continue
+
+            items.append(CacheItemInfo(dirpath, dirsize, last_access, duration, calls))
 
         return items
 
