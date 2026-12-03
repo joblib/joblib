@@ -404,7 +404,7 @@ class ParallelBackendBase(metaclass=ABCMeta):
         limits = self._n_threads_for_worker_external_libs(n_jobs)
         if isinstance(limits, int):
             for var in lib_to_var.values():
-                env[var] = int(limits)
+                env[var] = str(limits)
         else:
             filepath_to_limit = {d["filepath"]: d["num_threads"] for d in limits}
             for lib in _get_threadpool_controller().lib_controllers:
