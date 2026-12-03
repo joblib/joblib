@@ -2443,7 +2443,7 @@ def get_limits():
     }}
 
 [result] = Parallel(backend="{backend}", n_jobs={n_jobs})([delayed(get_limits)()])
-# Library overriden with env variable gets 1.
+# Library overridden with env variable gets 1.
 assert result <= {{1}}, result
 """
     env = os.environ.copy()
