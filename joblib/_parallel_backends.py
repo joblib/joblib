@@ -519,7 +519,25 @@ class PoolManagerMixin(object):
         """Shutdown the process or thread pool"""
         if self._pool is not None:
             self._pool.close()
+            # terminate() does _not_ join(), despite what a superficial skim of
+            # the code might suggest:
             self._pool.terminate()
+
+            # Why join()?
+            #
+            # - So that additional results don't unexpectedly get stored in
+            #   shared resources after the Parallel.__call__() results are
+            #   seemingly finished.
+            # - For threading backend, so that threadpoolctl restoration of
+            #   limits happens after all worker threads finish in
+            #   ThreadingBackend, since those threads might also modify global
+            #   limits even if we try to make that less likely.
+            #
+            # In most cases, join() should finish immediately; it will only
+            # need to wait if there are tasks still running when terminate() is
+            # called, typically only the case when a task raised an exception.
+            # So the slow down is not going to impact most users, who will be
+            # on the non-exception success path of getting all results.
             self._pool.join()
             self._pool = None
 
@@ -744,9 +762,10 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
         return self._pool
 
     def terminate(self):
-        # Make sure all threads are shutdown, so they won't set any more
+        # First, make sure all threads are shutdown, so they won't set any more
         # limits:
         super().terminate()
+        # Then, restore limits if necessary:
         if self._thread_limiter is not None:
             # Next, restore limits:
             self._thread_limiter.restore_original_limits()
