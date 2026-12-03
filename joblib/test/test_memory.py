@@ -1078,8 +1078,8 @@ def test__get_items_to_delete(tmpdir):
         items_to_delete_6000b = memory.store_backend._get_items_to_delete(6000)
         surviving_items = set(items).difference(items_to_delete_6000b)
 
-        assert max(getattr(ci,method) for ci in items_to_delete_6000b) <= min(
-            getattr(ci,method) for ci in surviving_items
+        assert max(getattr(ci, method) for ci in items_to_delete_6000b) <= min(
+            getattr(ci, method) for ci in surviving_items
         )
 
 

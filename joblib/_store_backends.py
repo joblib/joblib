@@ -158,6 +158,7 @@ class StoreBackendMixin(object):
     The _open_item method has to have the same signature as the builtin open
     and return a file-like object.
     """
+
     def _on_load(call_id, verbose=1, timestamp=None, metadata=None):
         pass
 
@@ -321,11 +322,7 @@ class StoreBackendMixin(object):
         self.clear_location(self.location)
 
     def enforce_store_limits(
-        self,
-        bytes_limit,
-        items_limit=None,
-        age_limit=None,
-        sortkey="last_access"
+        self, bytes_limit, items_limit=None, age_limit=None, sortkey="last_access"
     ):
         """
         Remove the store's oldest files to enforce item, byte, and age limits.
@@ -333,10 +330,7 @@ class StoreBackendMixin(object):
         By default, removes items which were were least recently accessed.
         """
         items_to_delete = self._get_items_to_delete(
-            bytes_limit,
-            items_limit,
-            age_limit,
-            sortkey
+            bytes_limit, items_limit, age_limit, sortkey
         )
 
         for item in items_to_delete:
@@ -352,11 +346,7 @@ class StoreBackendMixin(object):
                 pass
 
     def _get_items_to_delete(
-        self,
-        bytes_limit,
-        items_limit=None,
-        age_limit=None,
-        sortkey="last_access"
+        self, bytes_limit, items_limit=None, age_limit=None, sortkey="last_access"
     ):
         """
         Get items to delete to keep the store under size, file, & age limits.
@@ -591,7 +581,6 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
                 continue
 
             try:
-                call_id = basename
                 metadata = self.get_metadata(basename)
                 duration = metadata.get("duration", 0)
                 calls = metadata.get("calls", 0)
