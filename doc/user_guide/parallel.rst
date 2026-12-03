@@ -294,9 +294,10 @@ override is supported for the following libraries:
     - OpenBLAS with the ``'OPENBLAS_NUM_THREADS'``,
     - MKL with the environment variable ``'MKL_NUM_THREADS'``.
 
-It is also possible to programmatically override the default
-number of threads using the ``inner_max_num_threads`` argument of the
-:func:`~joblib.parallel_config` function as follows:
+It is also possible to programmatically override the default number of threads
+for a specific :class:`joblib.Parallel` instance using the
+``inner_max_num_threads`` argument of the :func:`~joblib.parallel_config`
+function as follows:
 
 .. code-block:: python
 
