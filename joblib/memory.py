@@ -450,7 +450,6 @@ class MemorizedFunc(Logger):
         self.store_backend = _store_backend_factory(
             backend,
             location,
-            sortkey="last_access",
             verbose=verbose,
             backend_options=dict(
                 compress=compress, mmap_mode=mmap_mode, sortkey=sortkey
