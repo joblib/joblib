@@ -389,6 +389,13 @@ class ParallelBackendBase(metaclass=ABCMeta):
         for var in self.MAX_NUM_THREADS_VARS:
             env[var] = str(inner_num_threads)
 
+        # Note that in theory we could use threadpoolctl instead of environment
+        # vars to limit these libraries in subprocess pools. However, there's
+        # practical difficulties: threadpoolctl can only control _already
+        # imported/loaded_ libraries. And the obvious places to run
+        # threadpoolctl are _before_ many libraries will get imported. As such,
+        # we just stick to env vars, which have worked well for quite a while
+        # in practice.
         lib_to_var = {
             threadpoolctl.OpenBLASController: "OPENBLAS_NUM_THREADS",
             threadpoolctl.MKLController: "MKL_NUM_THREADS",
