@@ -3,6 +3,7 @@ import logging
 import os
 
 import pytest
+import threadpoolctl
 from _pytest.doctest import DoctestItem
 
 from joblib.backports import LooseVersion
@@ -53,7 +54,11 @@ def ensure_threadpoolctl_limits_do_not_leak():
     try:
         yield
     finally:
-        assert controller.info() == original
+        if [int(v) for v in threadpoolctl.__version__.split(".")[:2]] < [3, 8]:
+            # Leakages in old versions are known problem:
+            controller.limit(limits=original)
+        else:
+            assert controller.info() == original
 
 
 def pytest_collection_modifyitems(config, items):
