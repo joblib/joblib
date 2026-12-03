@@ -2744,3 +2744,29 @@ def test_threading_backend_shutdown_on_error(backend):
     except ValueError:
         pass
     assert CONTROLLING_THREAD_OWNERSHIP.count == 0
+
+
+@pytest.mark.skipif(
+    [int(v) for v in threadpoolctl.__version__.split(".")[:2]] < [3, 9],
+    reason="API only present in threadpoolctl 3.9 or later",
+)
+def test_threaded_backend_does_not_limit_everything_in_workers():
+    """
+    Ensure that ``LibController.should_be_set_in_worker_threads`` is respected.
+    """
+    controller = ThreadpoolController()
+    expected_to_be_set_in_threads = {
+        lib.filepath
+        for lib in controller.lib_controllers
+        if lib.should_be_set_in_worker_threads()
+    }
+
+    limits = []
+
+    def check():
+        # Once we're in a thread context, shouldn't be setting non-OpenMP
+        # OpenBLAS limits:
+        limits.extend(_MAX_CORES.split_threadpoolctl_limits(1))
+
+    Parallel(backend="threading", n_jobs=2)([delayed(check)()])
+    assert {d["filepath"] for d in limits} == expected_to_be_set_in_threads
