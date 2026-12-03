@@ -415,7 +415,7 @@ class ParallelBackendBase(metaclass=ABCMeta):
             for var in lib_to_var.values():
                 env[var] = str(limits)
         else:
-            filepath_to_limit = {d["filepath"]: str(["num_threads"]) for d in limits}
+            filepath_to_limit = {d["filepath"]: str(d["num_threads"]) for d in limits}
             for lib in _get_threadpool_controller().lib_controllers:
                 if lib.__class__ in lib_to_var and lib.filepath in filepath_to_limit:
                     env[lib_to_var[lib.__class__]] = filepath_to_limit[lib.filepath]
