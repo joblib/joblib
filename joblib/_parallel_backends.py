@@ -20,6 +20,8 @@ try:
 except ImportError:
     # Backwards compat for threadpoolctl 3.7 and earlier:
     class CONTROLLING_THREAD_OWNERSHIP:
+        count = 0
+
         @staticmethod
         def increment():
             pass
