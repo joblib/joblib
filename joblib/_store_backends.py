@@ -346,7 +346,7 @@ class StoreBackendMixin(object):
                 pass
 
     def _get_items_to_delete(
-        self, bytes_limit, items_limit=None, age_limit=None, sortkey="last_access"
+        self, bytes_limit, items_limit=None, age_limit=None, sortkey=None
     ):
         """
         Get items to delete to keep the store under size, file, & age limits.
@@ -355,6 +355,8 @@ class StoreBackendMixin(object):
         """
         if isinstance(bytes_limit, str):
             bytes_limit = memstr_to_bytes(bytes_limit)
+        if sortkey is None:
+            sortkey = getattr(self, sortkey, "last_access")
 
         if isinstance(sortkey, str):
             sortkey = operator.attrgetter(sortkey)
@@ -683,6 +685,7 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
 
         self.mmap_mode = mmap_mode
         self.verbose = verbose
+        self.sortkey = backend_options.get("sortkey", "last_access")
 
     def _split_id(self, call_id):
         if len(call_id) == 0 or not _check_hex(call_id[-1], 32):
