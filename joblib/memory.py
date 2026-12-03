@@ -180,6 +180,12 @@ class MemorizedResult(Logger):
         Type of store backend for reading/writing cache files.
         Default is 'local'.
 
+    sortkey: str | function
+        Function or property used to sort the items to delete.
+        Default is "last_access", equivalent to an LRU cache.
+        Other simple options are "calls" (LFU cache),
+        and "duration" (deletes fastest running cache items first).
+
     mmap_mode: {None, 'r+', 'r', 'w+', 'c'}
         The memmapping mode used when loading from cache numpy arrays. See
         numpy.load for the meaning of the different values.
@@ -196,6 +202,7 @@ class MemorizedResult(Logger):
         location,
         call_id,
         backend="local",
+        sortkey="last_access",
         mmap_mode=None,
         verbose=0,
         timestamp=None,
@@ -207,7 +214,7 @@ class MemorizedResult(Logger):
             backend,
             location,
             verbose=verbose,
-            backend_options=dict(mmap_mode=mmap_mode),
+            backend_options=dict(mmap_mode=mmap_mode, sortkey=sortkey),
         )
         self.mmap_mode = mmap_mode
 
@@ -380,6 +387,12 @@ class MemorizedFunc(Logger):
         List of variable names to ignore when choosing whether to
         recompute.
 
+    sortkey: str | function
+        Function or property used to sort the items to delete.
+        Default is "last_access", equivalent to an LRU cache.
+        Other simple options are "calls" (LFU cache),
+        and "duration" (deletes fastest running cache items first).
+
     mmap_mode: {None, 'r+', 'r', 'w+', 'c'}
         The memmapping mode used when loading from cache
         numpy arrays. See numpy.load for the meaning of the different
@@ -417,6 +430,7 @@ class MemorizedFunc(Logger):
         location,
         backend="local",
         ignore=None,
+        sortkey="last_access",
         mmap_mode=None,
         compress=False,
         verbose=1,
@@ -436,8 +450,11 @@ class MemorizedFunc(Logger):
         self.store_backend = _store_backend_factory(
             backend,
             location,
+            sortkey="last_access",
             verbose=verbose,
-            backend_options=dict(compress=compress, mmap_mode=mmap_mode),
+            backend_options=dict(
+                compress=compress, mmap_mode=mmap_mode, sortkey=sortkey
+            ),
         )
         if self.store_backend is not None:
             # Create func directory on demand.
@@ -987,6 +1004,12 @@ class Memory(Logger):
         numpy arrays. See numpy.load for the meaning of the
         arguments.
 
+    sortkey: str | function
+        Function or property used to sort the items to delete.
+        Default is "last_access", equivalent to an LRU cache.
+        Other simple options are "calls" (LFU cache),
+        and "duration" (deletes fastest running cache items first).
+
     compress: boolean, integer or 2-tuple, optional
         Whether to zip the stored data on disk. If an integer is
         given, it should be between 1 and 9, and sets the amount
@@ -1014,6 +1037,7 @@ class Memory(Logger):
         self,
         location=None,
         backend="local",
+        sortkey="last_access",
         mmap_mode=None,
         compress=False,
         verbose=1,
@@ -1022,6 +1046,7 @@ class Memory(Logger):
         Logger.__init__(self)
         self._verbose = verbose
         self.mmap_mode = mmap_mode
+        self.sortkey = sortkey
         self.timestamp = time.time()
         self.backend = backend
         self.compress = compress
@@ -1041,7 +1066,10 @@ class Memory(Logger):
             location,
             verbose=self._verbose,
             backend_options=dict(
-                compress=compress, mmap_mode=mmap_mode, **backend_options
+                compress=compress,
+                mmap_mode=mmap_mode,
+                sortkey=sortkey,
+                **backend_options,
             ),
         )
 
@@ -1051,6 +1079,7 @@ class Memory(Logger):
         ignore=None,
         verbose=None,
         mmap_mode=False,
+        sortkey="last_access",
         cache_validation_callback=None,
     ):
         """Decorates the given function func to only compute its return
@@ -1069,6 +1098,11 @@ class Memory(Logger):
             The memmapping mode used when loading from cache
             numpy arrays. See numpy.load for the meaning of the
             arguments. By default that of the memory object is used.
+        sortkey: str | function
+            Function or property used to sort the items to delete.
+            Default is "last_access", equivalent to an LRU cache.
+            Other simple options are "calls" (LFU cache),
+            and "duration" (deletes fastest running cache items first).
         cache_validation_callback: callable, optional
             Callable to validate whether or not the cache is valid. When
             the cached function is called with arguments for which a cache
@@ -1120,7 +1154,11 @@ class Memory(Logger):
         # To reuse backend_options which is not an argument of MemorizedFunc
         # we recreate the store_backend here
         store_backend = self.store_backend
-        if (verbose, mmap_mode) != (self._verbose, self.mmap_mode):
+        if (verbose, mmap_mode, sortkey) != (
+            self._verbose,
+            self.mmap_mode,
+            self.sortkey,
+        ):
             location = self.location
             if isinstance(location, str):
                 location = os.path.join(location, "joblib")

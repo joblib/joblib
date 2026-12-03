@@ -596,7 +596,7 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
     def configure(self, location, verbose=1, backend_options=None):
         """Configure the store backend.
 
-        For this backend, valid store options are 'compress' and 'mmap_mode'
+        For this backend, valid store options are 'compress', 'mmap_mode' and 'sortkey'
         """
         if backend_options is None:
             backend_options = {}
