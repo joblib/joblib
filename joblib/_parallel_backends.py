@@ -891,7 +891,6 @@ class MultiprocessingBackend(PoolManagerMixin, AutoBatchingMixin, ParallelBacken
             self._prepare_worker_env(n_jobs),
             memmapping_pool_kwargs.pop("initializer", None),
         )
-        # TODO probably need initializer that uses threadpoolctl too?
         self._pool = MemmappingPool(
             n_jobs,
             initializer=initializer,
