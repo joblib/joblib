@@ -2761,5 +2761,23 @@ def test_threaded_backend_does_not_limit_everything_in_workers():
         # OpenBLAS limits:
         limits.extend(_MAX_CORES.split_threadpoolctl_limits(1))
 
-    Parallel(backend="threading", n_jobs=2)([delayed(check)()])
+    Parallel(backend="threading", n_jobs=2)([delayed(check)() for _ in range(2)])
     assert {d["filepath"] for d in limits} == expected_to_be_set_in_threads
+
+
+@pytest.mark.parametrize("backend", ALL_VALID_BACKENDS)
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_respect_threadpoolctl_limits(backend, n_jobs):
+    def summarize(info):
+        return {i["num_threads"] for i in info}
+
+    with threadpoolctl.threadpool_limits(limits=1):
+        assert summarize(threadpool_info()) == {1}
+        results = Parallel(backend=backend, n_jobs=n_jobs)(
+            [delayed(threadpool_info)() for _ in range(2)]
+        )
+        for result in results:
+            assert summarize(result) == {1}, result
+
+
+# TODO direct tests for _prepare_worker_env in all its variations...
