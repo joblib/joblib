@@ -1072,15 +1072,15 @@ def test__get_items_to_delete(tmpdir):
         bytes_limit_too_small
     )
     assert set(items_to_delete_500b), set(items)
+    for method in ["last_access", "calls", "duration"]:
+        # Test LRU/LFU/duration property: surviving cache items should all have a more
+        # recent last_access/calls/duration that the ones that have been deleted
+        items_to_delete_6000b = memory.store_backend._get_items_to_delete(6000)
+        surviving_items = set(items).difference(items_to_delete_6000b)
 
-    # Test LRU property: surviving cache items should all have a more
-    # recent last_access that the ones that have been deleted
-    items_to_delete_6000b = memory.store_backend._get_items_to_delete(6000)
-    surviving_items = set(items).difference(items_to_delete_6000b)
-
-    assert max(ci.last_access for ci in items_to_delete_6000b) <= min(
-        ci.last_access for ci in surviving_items
-    )
+        assert max(ci[method] for ci in items_to_delete_6000b) <= min(
+            ci[method] for ci in surviving_items
+        )
 
 
 def test_memory_reduce_size_bytes_limit(tmpdir):
