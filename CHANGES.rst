@@ -64,8 +64,11 @@ In Development
   and the like) are set.
   https://github.com/joblib/joblib/pull/1871
 
-- Environment variables like ``OMP_NUM_THREADS`` no longer override the core
-  splitting used by workers to limit OpenMP and BLAS libraries.
+- Environment variables for BLAS and OpenMP, like ``OMP_NUM_THREADS``, no longer
+  override the core splitting used by workers to limit OpenMP and BLAS
+  libraries. Instead, they act as a global limit; specific ``Parallel`` cores
+  may still have fewer library threads as they split up available cores across
+  workres.
   https://github.com/joblib/joblib/pull/1871
 
 - The sequential backend now applies ``inner_max_num_threads`` correctly.
