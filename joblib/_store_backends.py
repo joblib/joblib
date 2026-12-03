@@ -356,7 +356,7 @@ class StoreBackendMixin(object):
         if isinstance(bytes_limit, str):
             bytes_limit = memstr_to_bytes(bytes_limit)
         if sortkey is None:
-            sortkey = getattr(self, sortkey, "last_access")
+            sortkey = getattr(self, "sortkey", "last_access")
 
         if isinstance(sortkey, str):
             sortkey = operator.attrgetter(sortkey)
@@ -587,6 +587,8 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
                 duration = metadata.get("duration", 0)
                 calls = metadata.get("calls", 0)
             except OSError:
+                # The metadata does not exist any more. We assume this
+                # directory is being cleaned by another process already
                 continue
 
             items.append(CacheItemInfo(dirpath, dirsize, last_access, duration, calls))
