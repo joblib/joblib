@@ -2694,6 +2694,9 @@ def test_set_env_initializer(request) -> None:
     """
     ``_SetEnvInitializer()`` sets environment variables and optionally calls an
     initializer.
+
+    (It also sets limits but that is tested by
+    test_respect_threadpoolctl_limits.)
     """
     k1 = str(uuid4())
     k2 = str(uuid4())
@@ -2704,7 +2707,7 @@ def test_set_env_initializer(request) -> None:
 
     request.addfinalizer(cleanup)
 
-    svi = _SetEnvInitializer({k1: "A", k2: "B"}, None)
+    svi = _SetEnvInitializer({k1: "A", k2: "B"}, [], None)
     assert k1 not in os.environ
     assert k2 not in os.environ
     svi()
@@ -2712,7 +2715,7 @@ def test_set_env_initializer(request) -> None:
     assert os.environ[k2] == "B"
 
     mylist = []
-    svi = _SetEnvInitializer({k1: "C", k2: "D"}, mylist.append)
+    svi = _SetEnvInitializer({k1: "C", k2: "D"}, [], mylist.append)
     assert not mylist
     svi(123)
     assert os.environ[k1] == "C"

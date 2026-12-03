@@ -786,14 +786,20 @@ class ThreadingBackend(PoolManagerMixin, ParallelBackendBase):
 class _SetEnvInitializer:
     """
     Pickleable initializer for multiprocessing workers.
+
+    Sets both environment variables, and threadpoolctl settings, since env
+    variables aren't enough since NumPy gets imported _before_ this for
+    pickling.
     """
 
     env: dict[str, str]
+    threadpoolctl_limits: list[_LibLimit] | int
     initializer: None | Callable[..., Any]
 
     def __call__(self, *args, **kwargs) -> Any:
         for key, value in self.env.items():
             os.environ[key] = value
+        threadpoolctl.threadpool_limits(limits=self.threadpoolctl_limits)
         if self.initializer is not None:
             return self.initializer(*args, **kwargs)
 
@@ -889,8 +895,12 @@ class MultiprocessingBackend(PoolManagerMixin, AutoBatchingMixin, ParallelBacken
 
         # Make sure to free as much memory as possible before forking
         gc.collect()
+
+        # multiprocessing Pool doesn't support specifying env variables so we
+        # need to use an initializer:
         initializer = _SetEnvInitializer(
             self._prepare_worker_env(n_jobs),
+            self._n_threads_for_worker_external_libs(n_jobs),
             memmapping_pool_kwargs.pop("initializer", None),
         )
         self._pool = MemmappingPool(
