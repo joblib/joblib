@@ -2771,6 +2771,9 @@ def test_threaded_backend_does_not_limit_everything_in_workers():
 @pytest.mark.parametrize("backend", ALL_VALID_BACKENDS)
 @pytest.mark.parametrize("n_jobs", [1, 2])
 def test_respect_threadpoolctl_limits(backend, n_jobs):
+    if not threadpool_info():
+        pytest.skip("No threadpoolctl libraries loaded")
+
     def summarize(info):
         return {i["num_threads"] for i in info}
 
