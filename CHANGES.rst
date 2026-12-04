@@ -8,6 +8,10 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Keep prefetched batches local to each call to ``Parallel``, so callbacks
+  from an interrupted call cannot dispatch batches on a later call.
+  https://github.com/joblib/joblib/pull/1967
+
 - Respect ``prewarm="auto"`` when using shared memory for temporary arrays,
   avoiding an unnecessary full read before dispatching work to processes.
 
