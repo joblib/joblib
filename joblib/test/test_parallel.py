@@ -2408,7 +2408,7 @@ def test_env_vars_adjust_limit(backend, n_jobs, var_name, lib_class_name):
     down to worker's OpenMP limits.
     """
     if joblib.cpu_count() < 4:
-        pytest.skiptest("Need at least 4 cores")
+        pytest.skip("Need at least 4 cores")
 
     lib_class = getattr(threadpoolctl, lib_class_name)
     if not any(
