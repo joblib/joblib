@@ -61,6 +61,18 @@ def ensure_threadpoolctl_limits_do_not_leak():
             assert controller.info() == original
 
 
+@pytest.fixture(autouse=True)
+def ensure_max_cores_does_not_leak_in_main_thread():
+    from joblib._parallel_backends import _MAX_CORES
+
+    try:
+        yield
+    finally:
+        # These should only be modified in new threads, not main thread:
+        assert _MAX_CORES._thread_limit is None
+        assert _MAX_CORES._threadpoolctl_limits is None
+
+
 def pytest_collection_modifyitems(config, items):
     skip_doctests = True
 

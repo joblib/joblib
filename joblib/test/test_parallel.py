@@ -2783,4 +2783,54 @@ def test_respect_threadpoolctl_limits(backend, n_jobs):
             assert summarize(result) == {1}, result
 
 
-# TODO direct tests for _prepare_worker_env in all its variations...
+class FakeBackend(_parallel_backends.ParallelBackendBase):
+    """A fake backend."""
+
+    def effective_n_jobs(self, n_jobs):
+        # Not actually used in tests below:
+        return 999
+
+
+@pytest.mark.parametrize("effective_n_jobs", [1, 2, 3])
+def test_prepare_worker_env_inner_max_num_threads(effective_n_jobs):
+    backend = FakeBackend(inner_max_num_threads=7)
+    env = backend._prepare_worker_env(effective_n_jobs)
+    for var in ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"]:
+        assert env[var] == "7"
+    for var in backend.MAX_NUM_THREADS_VARS:
+        assert env[var] == "7"
+
+
+@pytest.mark.skipif(cpu_count() < 4, reason="need 4 cores")
+@pytest.mark.parametrize("effective_n_jobs", [1, 2])
+def test_prepare_worker_env(effective_n_jobs):
+    """
+    With ``inner_max_num_threads`` not set, split based on threadpoolctl
+    limits.
+    """
+    backend = FakeBackend()
+    controller = ThreadpoolController()
+    loaded_envs = set()
+    unloaded_envs = ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"]
+    for lib in controller.lib_controllers:
+        for klass, name in [
+            (threadpoolctl.OpenBLASController, "OPENBLAS_NUM_THREADS"),
+            (threadpoolctl.MKLController, "MKL_NUM_THREADS"),
+            (threadpoolctl.OpenMPController, "OMP_NUM_THREADS"),
+        ]:
+            if isinstance(lib, klass):
+                loaded_envs.add(name)
+                try:
+                    unloaded_envs.remove(name)
+                except ValueError:
+                    pass
+    with threadpoolctl.threadpool_limits(limits=4):
+        env = backend._prepare_worker_env(effective_n_jobs)
+
+    # Loaded MKL/OpenBLAS/OpenMP impacted by threadpool limit:
+    for var in loaded_envs:
+        assert env[var] == str(max(4 // effective_n_jobs, 1))
+
+    # All other libs just allocate from available cores:
+    for var in backend.MAX_NUM_THREADS_VARS + unloaded_envs:
+        assert env[var] == str(max(cpu_count() // effective_n_jobs, 1))
