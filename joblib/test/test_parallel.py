@@ -2523,3 +2523,50 @@ def test_set_env_initializer(request) -> None:
     assert os.environ[k1] == "C"
     assert os.environ[k2] == "D"
     assert mylist == [123]
+
+
+@pytest.mark.thread_unsafe  # patches the batch callback class
+@pytest.mark.parametrize("return_as", ["list", "generator", "generator_unordered"])
+@pytest.mark.parametrize("managed", [False, True])
+def test_reusing_parallel_does_not_run_batches_from_a_failed_call(
+    monkeypatch, return_as, managed
+):
+    pool = Parallel(
+        n_jobs=2, backend="threading", batch_size=2, pre_dispatch=4, return_as=return_as
+    )
+    error_registered = threading.Event()
+    register_outcome = parallel.BatchCompletionCallBack._register_outcome
+    dispatch_one_batch = pool.dispatch_one_batch
+    executed = []
+
+    def signal_error(callback, outcome):
+        register_outcome(callback, outcome)
+        if outcome["status"] == parallel.TASK_ERROR:
+            error_registered.set()
+
+    def wait_after_dispatch(iterator):
+        dispatched = dispatch_one_batch(iterator)
+        if dispatched:
+            # Let the first dispatched batch fail while a second batch is
+            # still buffered, before the start loop can dispatch it.
+            assert error_registered.wait(timeout=10)
+        return dispatched
+
+    def task(value):
+        executed.append(value)
+        if value == 0:
+            raise ValueError("first batch failed")
+        return value
+
+    with pool if managed else nullcontext():
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                parallel.BatchCompletionCallBack, "_register_outcome", signal_error
+            )
+            patch.setattr(pool, "dispatch_one_batch", wait_after_dispatch)
+            with pytest.raises(ValueError, match="first batch failed"):
+                list(pool(delayed(task)(value) for value in range(4)))
+
+        assert executed == [0]
+        assert sorted(pool(delayed(task)(value) for value in (10, 11))) == [10, 11]
+        assert sorted(executed) == [0, 10, 11]
