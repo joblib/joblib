@@ -2742,6 +2742,7 @@ def test_threading_backend_shutdown_on_error(backend):
     assert CONTROLLING_THREAD_OWNERSHIP.count == 0
 
 
+@pytest.mark.thread_unsafe  # thread pool limits might hit shared pool
 @pytest.mark.skipif(
     [int(v) for v in threadpoolctl.__version__.split(".")[:2]] < [3, 9],
     reason="API only present in threadpoolctl 3.9 or later",
@@ -2768,6 +2769,7 @@ def test_threaded_backend_does_not_limit_everything_in_workers():
     assert {d["filepath"] for d in limits} == expected_to_be_set_in_threads
 
 
+@pytest.mark.thread_unsafe  # thread pool limits might hit shared pool
 @pytest.mark.parametrize("backend", ALL_VALID_BACKENDS)
 @pytest.mark.parametrize("n_jobs", [1, 2])
 def test_respect_threadpoolctl_limits(backend, n_jobs):
@@ -2804,6 +2806,7 @@ def test_prepare_worker_env_inner_max_num_threads(effective_n_jobs):
         assert env[var] == "7"
 
 
+@pytest.mark.thread_unsafe  # thread pool limits might hit shared pool
 @pytest.mark.skipif(cpu_count() < 4, reason="need 4 cores")
 @pytest.mark.parametrize("effective_n_jobs", [1, 2])
 def test_prepare_worker_env(effective_n_jobs):
