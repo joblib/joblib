@@ -901,6 +901,20 @@ def test_batching_auto_subprocesses(backend):
         assert p._backend.compute_batch_size() > 0
 
 
+@parametrize("verbose", [1, 10, 100])
+@parametrize("return_as", ["list", "generator"])
+def test_sequential_exception_with_verbose(verbose, return_as):
+    # Non-regression test: with n_jobs=1, the progress message printed when a
+    # task fails raised AttributeError, which replaced the task's exception.
+    # See https://github.com/joblib/joblib/pull/1950
+    with raises(ValueError):
+        list(
+            Parallel(n_jobs=1, verbose=verbose, return_as=return_as)(
+                delayed(exception_raiser)(i) for i in range(30)
+            )
+        )
+
+
 def test_exception_dispatch():
     """Make sure that exception raised during dispatch are indeed captured"""
     with raises(ValueError):
@@ -2840,3 +2854,50 @@ def test_prepare_worker_env(effective_n_jobs):
     # All other libs just allocate from available cores:
     for var in backend.MAX_NUM_THREADS_VARS + unloaded_envs:
         assert env[var] == str(max(cpu_count() // effective_n_jobs, 1))
+
+
+@pytest.mark.thread_unsafe  # patches the batch callback class
+@pytest.mark.parametrize("return_as", ["list", "generator", "generator_unordered"])
+@pytest.mark.parametrize("managed", [False, True])
+def test_reusing_parallel_does_not_run_batches_from_a_failed_call(
+    monkeypatch, return_as, managed
+):
+    pool = Parallel(
+        n_jobs=2, backend="threading", batch_size=2, pre_dispatch=4, return_as=return_as
+    )
+    error_registered = threading.Event()
+    register_outcome = parallel.BatchCompletionCallBack._register_outcome
+    dispatch_one_batch = pool.dispatch_one_batch
+    executed = []
+
+    def signal_error(callback, outcome):
+        register_outcome(callback, outcome)
+        if outcome["status"] == parallel.TASK_ERROR:
+            error_registered.set()
+
+    def wait_after_dispatch(iterator):
+        dispatched = dispatch_one_batch(iterator)
+        if dispatched:
+            # Let the first dispatched batch fail while a second batch is
+            # still buffered, before the start loop can dispatch it.
+            assert error_registered.wait(timeout=10)
+        return dispatched
+
+    def task(value):
+        executed.append(value)
+        if value == 0:
+            raise ValueError("first batch failed")
+        return value
+
+    with pool if managed else nullcontext():
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                parallel.BatchCompletionCallBack, "_register_outcome", signal_error
+            )
+            patch.setattr(pool, "dispatch_one_batch", wait_after_dispatch)
+            with pytest.raises(ValueError, match="first batch failed"):
+                list(pool(delayed(task)(value) for value in range(4)))
+
+        assert executed == [0]
+        assert sorted(pool(delayed(task)(value) for value in (10, 11))) == [10, 11]
+        assert sorted(executed) == [0, 10, 11]

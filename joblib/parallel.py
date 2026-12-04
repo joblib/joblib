@@ -1362,7 +1362,6 @@ class Parallel(Logger):
             self._jobs = collections.deque()
             self._jobs_set = set()
             self._pending_outputs = list()
-            self._ready_batches = queue.Queue()
             self._reducer_callback = None
 
         # Internal variables
@@ -1909,6 +1908,7 @@ class Parallel(Logger):
         try:
             self._iterating = True
             self._original_iterator = iterable
+            self._pre_dispatch_amount = 0
             batch_size = self._get_batch_size()
 
             if batch_size != 1:
@@ -2007,6 +2007,8 @@ class Parallel(Logger):
         # callback.
         with self._lock:
             self._call_id = uuid4().hex
+            # An interrupted call can leave prefetched batches in its queue.
+            self._ready_batches = queue.Queue()
 
         # self._effective_n_jobs should be called in the Parallel.__call__
         # thread only -- store its value in an attribute for further queries.
