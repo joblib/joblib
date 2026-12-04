@@ -1978,11 +1978,31 @@ class Parallel(Logger):
         # Set to True after abortion is complete
         self._aborted = False
 
-    def __call__(self, iterable):
-        """Main function to dispatch parallel tasks."""
+    def __call__(self, iterable, *, n_tasks=None):
+        """Dispatch the tasks in iterable.
 
+        Parameters
+        ----------
+        iterable : iterable
+            Tasks constructed with :func:`delayed`.
+        n_tasks : int, optional
+            Expected number of tasks for verbose progress reporting when
+            iterable has no length (for example, a generator). The estimate
+            applies to this call only and does not limit task execution.
+        """
+        if n_tasks is not None and (
+            isinstance(n_tasks, bool)
+            or not isinstance(n_tasks, Integral)
+            or n_tasks < 0
+        ):
+            raise ValueError("n_tasks must be a non-negative integer or None")
+
+        try:
+            task_count = len(iterable)
+        except TypeError:
+            task_count = n_tasks
         self._reset_run_tracking()
-        self.n_tasks = len(iterable) if hasattr(iterable, "__len__") else None
+        self.n_tasks = task_count
         self._start_time = time.time()
 
         if not self._managed_backend:
