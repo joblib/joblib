@@ -36,7 +36,6 @@ from ._parallel_backends import (
     SequentialBackend,
     ThreadingBackend,
     cpu_count,  # noqa
-    set_thread_local_cpu_limit,  # noqa
 )
 from ._utils import _Sentinel, eval_expr
 from .disk import memstr_to_bytes
@@ -330,7 +329,11 @@ class parallel_config:
     inner_max_num_threads: int, default=None
         If not None, overwrites the limit set on the number of threads
         usable in some third-party library threadpools like OpenBLAS,
-        MKL or OpenMP. This is only used with the ``loky`` backend.
+        MKL or OpenMP. This is only used with the ``loky``, ``sequential``
+        and ``threading`` backends. The ``threading`` and ``sequential``
+        backends are limited to constraining libraries supported by
+        ``threadpoolctl`` (at minimum OpenMP and BLAS), whereas the ``loky``
+        backend restricts additional third-party libraries.
 
     backend_params: dict
         Additional parameters to pass to the backend constructor when
@@ -1938,6 +1941,8 @@ class Parallel(Logger):
             self._iterating = False
             self._original_iterator = None
             self.print_progress()
+            if not self._managed_backend:
+                self._backend.terminate()
 
     def _reset_run_tracking(self):
         """Reset the counters and flags used to track the execution."""
@@ -1979,8 +1984,6 @@ class Parallel(Logger):
         self._aborted = False
 
     def __call__(self, iterable):
-        """Main function to dispatch parallel tasks."""
-
         self._reset_run_tracking()
         self.n_tasks = len(iterable) if hasattr(iterable, "__len__") else None
         self._start_time = time.time()
@@ -2061,6 +2064,8 @@ class Parallel(Logger):
                 pre_dispatch = eval_expr(pre_dispatch.replace("n_jobs", str(n_jobs)))
             self._pre_dispatch_amount = pre_dispatch = int(pre_dispatch)
             if pre_dispatch < 1:
+                if not self._managed_backend:
+                    self._backend.terminate()
                 raise ValueError(
                     "pre_dispatch must be 'all' or a positive number of "
                     f"batches, got: {self.pre_dispatch!r}"

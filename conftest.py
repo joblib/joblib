@@ -3,6 +3,7 @@ import logging
 import os
 
 import pytest
+import threadpoolctl
 from _pytest.doctest import DoctestItem
 
 from joblib.backports import LooseVersion
@@ -17,6 +18,59 @@ try:
 except ImportError:
     loop = None
     loop_in_thread = None
+
+
+@pytest.fixture(autouse=True)
+def reset_openblas_controlling_thread():
+    from threadpoolctl import OpenBLASController
+
+    try:
+        from threadpoolctl import CONTROLLING_THREAD_OWNERSHIP
+    except ImportError:
+        # Not present in older threadpoolctl:
+        CONTROLLING_THREAD_OWNERSHIP = None
+
+    try:
+        yield
+    finally:
+        if CONTROLLING_THREAD_OWNERSHIP is not None:
+            if CONTROLLING_THREAD_OWNERSHIP.count != 0:
+                OpenBLASController.clear_controlling_thread(force=True)
+                raise AssertionError(
+                    "Thread ownership was not released: count is "
+                    + str(CONTROLLING_THREAD_OWNERSHIP.count)
+                )
+
+
+@pytest.fixture(autouse=True)
+def ensure_threadpoolctl_limits_do_not_leak():
+    try:
+        from threadpoolctl import get_cached_controller as _get_threadpool_controller
+    except ImportError:
+        from threadpoolctl import ThreadpoolController as _get_threadpool_controller
+
+    controller = _get_threadpool_controller()
+    original = controller.info()
+    try:
+        yield
+    finally:
+        if [int(v) for v in threadpoolctl.__version__.split(".")[:2]] < [3, 8]:
+            # Leakages in old versions are known problem:
+            controller.limit(limits=original)
+        else:
+            assert controller.info() == original
+
+
+@pytest.fixture(autouse=True)
+def ensure_max_cores_does_not_leak_in_main_thread():
+    from joblib._parallel_backends import _MAX_CORES
+
+    try:
+        yield
+    finally:
+        # These should only be modified in new threads, not main thread:
+        assert _MAX_CORES._thread_limit is None
+        assert _MAX_CORES._threadpoolctl_limits is None
 
 
 def pytest_collection_modifyitems(config, items):

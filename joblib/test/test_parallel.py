@@ -6,6 +6,7 @@ Test the parallel module.
 # Copyright (c) 2010-2011 Gael Varoquaux
 # License: BSD Style, 3 clauses.
 
+import gc
 import itertools
 import mmap
 import os
@@ -19,19 +20,27 @@ from contextlib import nullcontext
 from math import sqrt
 from multiprocessing import TimeoutError
 from pickle import PicklingError
+from threading import Thread
 from time import sleep
 from traceback import format_exception
 from unittest import mock
 from uuid import uuid4
 
 import pytest
+import threadpoolctl
+from threadpoolctl import ThreadpoolController, threadpool_info
+
+try:
+    from threadpoolctl import CONTROLLING_THREAD_OWNERSHIP
+except ImportError:
+    CONTROLLING_THREAD_OWNERSHIP = None
 
 import joblib
 from joblib import _parallel_backends, dump, load, parallel
 from joblib._multiprocessing_helpers import mp
 from joblib._parallel_backends import (
+    _MAX_CORES,
     _SetEnvInitializer,
-    _split_up_cores,
     set_thread_local_cpu_limit,
 )
 from joblib.test.common import (
@@ -242,16 +251,8 @@ def test_negative_effective_n_jobs_affected_by_parent_pool(backend):
     (available_in_worker, available_in_worker_minus_1, cpu_count_result) = results.pop()
     assert cpu_count_result == available_in_worker
     assert available_in_worker_minus_1 == max(available_in_worker - 1, 1)
-    # See _split_up_cores() for details:
-    expected = _split_up_cores(cpu_count(), n_jobs)
+    expected = _MAX_CORES.split_available_cpu(n_jobs)
     assert available_in_worker == expected
-
-
-def test_split_up_cores():
-    """Test the heuristic for determining nested pool size."""
-    for max_cores in range(1, 100):
-        for n_jobs in range(1, max_cores + 1):
-            assert _split_up_cores(max_cores, n_jobs) == max(max_cores // n_jobs, 1)
 
 
 def _nested_leaf_task():
@@ -281,6 +282,9 @@ def _nested_second_level(n_jobs, third_level):
     )
 
 
+# Technically thread-safe, but the extra CPU load makes the test less reliable
+# I think given it relies on tasks being distributed evenly across threads:
+@pytest.mark.thread_unsafe
 @with_multiprocessing
 @pytest.mark.parametrize("backend", ALL_VALID_BACKENDS)
 @pytest.mark.parametrize("nesting", [[2, -1], [-1, -1]])
@@ -343,6 +347,10 @@ def test_loky_cores_split_up_in_subprocess(set_env, request):
     This is true even if ``LOKY_MAX_CPU_COUNT`` is set.
     """
     if set_env:
+        # Clean up the existing executor because we change the environment of
+        # the parent at runtime and it is not detected in loky intentionally.
+        get_reusable_executor(reuse=True).shutdown()
+
         old_value = os.environ.get("LOKY_MAX_CPU_COUNT", None)
         os.environ["LOKY_MAX_CPU_COUNT"] = "4"
 
@@ -925,7 +933,6 @@ def nested_function_outer(i):
 
 @with_multiprocessing
 @parametrize("backend", PARALLEL_BACKENDS)
-@pytest.mark.xfail(reason="https://github.com/joblib/loky/pull/255")
 def test_nested_exception_dispatch(backend):
     """Ensure errors for nested joblib cases gets propagated
 
@@ -1113,6 +1120,7 @@ class ParameterizedParallelBackend(SequentialBackend):
         if param is None:
             raise ValueError("param should not be None")
         self.param = param
+        super().__init__()
 
 
 @parametrize("context", [parallel_config, parallel_backend])
@@ -1813,7 +1821,7 @@ def test_multiple_generator_call_separated_gc(backend, return_as_1, return_as_2,
     # Check that in loky, only one call can be run at a time with
     # a single executor.
     parallel = Parallel(2, backend=backend, return_as=return_as_1)
-    g = parallel(delayed(sleep)(10) for i in range(10))
+    g = parallel(delayed(sleep)(4) for i in range(10))
     g_wr = weakref.finalize(g, lambda: print("Generator collected"))
     ctx = (
         raises(RuntimeError, match="The executor underlying Parallel")
@@ -1829,25 +1837,17 @@ def test_multiple_generator_call_separated_gc(backend, return_as_1, return_as_2,
         g = Parallel(2, backend=backend, return_as=return_as_2)(
             delayed(sqrt)(i**2) for i in range(10, 20)
         )
+        gc.collect()  # garbage collect old g
 
         if return_as_2 == "generator_unordered":
             g = sorted(g)
 
         assert all(res == i for res, i in zip(g, range(10, 20)))
 
-    assert time.time() - t_start < 5
-
-    # Make sure that the computation are stopped for the gc'ed generator
-    retry = 0
-    while g_wr.alive and retry < 3:
-        retry += 1
-        time.sleep(0.5)
-    assert time.time() - t_start < 5
-
-    if parallel._effective_n_jobs() != 1:
-        # check that the first parallel object is aborting (the final _aborted
-        # state might be delayed).
-        assert parallel._aborting
+    # join() on underling worker pool means it might have to wait the full 4
+    # seconds of sleep
+    assert time.time() - t_start < 7
+    assert not g_wr.alive
 
 
 @with_numpy
@@ -2102,13 +2102,19 @@ def _recursive_parallel(nesting_limit=None):
 @pytest.mark.no_cover
 @parametrize("context", [parallel_config, parallel_backend])
 @parametrize("backend", (["threading"] if mp is None else ["loky", "threading"]))
-def test_thread_bomb_mitigation(context, backend):
+def test_thread_bomb_mitigation(context, backend, monkeypatch):
     # Test that recursive parallelism raises a recursion rather than
     # saturating the operating system resources by creating a unbounded number
     # of threads.
+    extra_exceptions = []
+    monkeypatch.setattr(
+        sys, "unraisablehook", lambda arg: extra_exceptions.append(arg.exc_value)
+    )
+
     with context(backend, n_jobs=2):
         with raises(BaseException) as excinfo:
             _recursive_parallel()
+
     exc = excinfo.value
     if backend == "loky":
         # Local import because loky may not be importable for lack of
@@ -2125,6 +2131,8 @@ def test_thread_bomb_mitigation(context, backend):
             pytest.xfail("Loky worker crash when serializing RecursionError")
 
     assert isinstance(exc, RecursionError)
+    for exc in extra_exceptions:
+        assert isinstance(exc, RecursionError)
 
 
 def _run_parallel_sum():
@@ -2144,7 +2152,7 @@ def _run_parallel_sum():
 
 @parametrize("backend", ([None, "loky"] if mp is not None else [None]))
 @skipif(parallel_sum is None, reason="Need OpenMP helper compiled")
-def test_parallel_thread_limit(backend):
+def test_parallel_subprocess_thread_limit(backend):
     results = Parallel(n_jobs=2, backend=backend)(
         delayed(_run_parallel_sum)() for _ in range(2)
     )
@@ -2232,7 +2240,9 @@ def _check_numpy_threadpool_limits():
     a = np.random.randn(100, 100)
     np.dot(a, a)
     threadpoolctl = pytest.importorskip("threadpoolctl")
-    return threadpoolctl.threadpool_info()
+    return sorted(
+        threadpoolctl.threadpool_info(), key=lambda x: x.get("filepath", None)
+    )
 
 
 def _parent_max_num_threads_for(child_module, parent_info):
@@ -2284,76 +2294,275 @@ def test_threadpool_limitation_in_child_loky(n_jobs):
     )
 
 
+@pytest.mark.thread_unsafe  # modifies shared BLAS thread pool size
 @with_numpy
 @with_multiprocessing
 @parametrize("inner_max_num_threads", [1, 2, 4, None])
-@parametrize("n_jobs", [2, -1])
+@parametrize("n_jobs", [2, -1, 1])
 @parametrize("context", [parallel_config, parallel_backend])
-def test_threadpool_limitation_in_child_context(context, n_jobs, inner_max_num_threads):
-    # Check that the protection against oversubscription in workers is working
-    # using threadpoolctl functionalities.
+@parametrize("backend", ["loky", "threading", "sequential"])
+@parametrize("return_as", ["list", "generator", "generator_unordered"])
+def test_third_party_threadpool_limitation_in_child_context(
+    return_as, backend, context, n_jobs, inner_max_num_threads
+):
+    """Validate protection against OpenMP/BLAS oversubscription."""
+    if inner_max_num_threads is not None:
+        # Some libraries may cap number of threads at the number of cores, e.g.
+        # some versions of OpenBLAS+pthreads on macOS.
+        inner_max_num_threads = min(cpu_count(), inner_max_num_threads)
 
     # Skip this test if numpy is not linked to a BLAS library
     parent_info = _check_numpy_threadpool_limits()
     if len(parent_info) == 0:
         pytest.skip(reason="Need a version of numpy linked to BLAS")
 
-    with context("loky", inner_max_num_threads=inner_max_num_threads):
-        workers_threadpool_infos = Parallel(n_jobs=n_jobs)(
-            delayed(_check_numpy_threadpool_limits)() for i in range(2)
-        )
-
-    n_jobs = effective_n_jobs(n_jobs)
-    if n_jobs == 1:
-        expected_child_num_threads = parent_info[0]["num_threads"]
-    elif inner_max_num_threads is None:
-        expected_child_num_threads = max(cpu_count() // n_jobs, 1)
+    expected_n_jobs = 1 if backend == "sequential" else effective_n_jobs(n_jobs)
+    if inner_max_num_threads is None:
+        expected_child_num_threads = max(cpu_count() // expected_n_jobs, 1)
     else:
         expected_child_num_threads = inner_max_num_threads
+
+    with context(backend, inner_max_num_threads=inner_max_num_threads):
+        with Parallel(n_jobs=n_jobs, return_as=return_as) as parallel:
+            if backend == "threading" or expected_n_jobs == 1:
+                # Main thread also sets limit, for things like OpenBLAS
+                # w/pthreads:
+                for lib_controller in threadpool_info():
+                    assert lib_controller["num_threads"] == expected_child_num_threads
+            workers_threadpool_infos = list(
+                parallel(delayed(_check_numpy_threadpool_limits)() for _ in range(2))
+            )
 
     check_child_num_threads(
         workers_threadpool_infos, parent_info, expected_child_num_threads
     )
 
+    # Ensure limits were restored:
+    final_parent_info = _check_numpy_threadpool_limits()
+    for old, new in zip(parent_info, final_parent_info):
+        assert old["num_threads"] == new["num_threads"]
+
 
 @pytest.mark.thread_unsafe  # involves global mutable state in os.environ
 @with_multiprocessing
-@parametrize("n_jobs", [2, -1])
-@parametrize("var_name", ["OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"])
+@parametrize(
+    ["var_name", "lib_class"],
+    [
+        ("OPENBLAS_NUM_THREADS", threadpoolctl.OpenBLASController),
+        ("MKL_NUM_THREADS", threadpoolctl.MKLController),
+        ("OMP_NUM_THREADS", threadpoolctl.OpenMPController),
+    ],
+)
 @parametrize("context", [parallel_config, parallel_backend])
-def test_threadpool_limitation_in_child_override(context, n_jobs, var_name):
+def test_threadpool_limitation_in_child_override(context, var_name, lib_class):
     # Check that environment variables set by the user on the main process
-    # always have the priority.
+    # do not have the priority.
 
     # Skip this test if the process is run sequetially
-    if effective_n_jobs(n_jobs) == 1:
+    if effective_n_jobs(2) == 1:
         pytest.skip("Skip test when n_jobs == 1")
+
+    if not any(
+        isinstance(lib, lib_class) for lib in ThreadpoolController().lib_controllers
+    ):
+        pytest.skip("Relevant library not loaded")
 
     # Clean up the existing executor because we change the environment of the
     # parent at runtime and it is not detected in loky intentionally.
     get_reusable_executor(reuse=True).shutdown()
 
-    def _get_env(var_name):
-        return os.environ.get(var_name)
+    def _get_limit():
+        for lib in ThreadpoolController().lib_controllers:
+            if isinstance(lib, lib_class):
+                return lib.get_num_threads()
+        # Apparently not loaded, so fall back to env variable:
+        result = os.environ.get(var_name, None)
+        if result is None:
+            return None
+        else:
+            return int(result)
 
     original_var_value = os.environ.get(var_name)
     try:
-        os.environ[var_name] = "4"
-        # Skip this test if numpy is not linked to a BLAS library
-        results = Parallel(n_jobs=n_jobs)(delayed(_get_env)(var_name) for i in range(2))
-        assert results == ["4", "4"]
+        os.environ[var_name] = "16"
+        results = Parallel(n_jobs=2, backend="loky")(
+            delayed(_get_limit)() for _ in range(2)
+        )
+        expected = _MAX_CORES.split_available_cpu(2)
+        assert results == [expected, expected]
 
+        # inner max num threads overrides the default, though:
         with context("loky", inner_max_num_threads=1):
-            results = Parallel(n_jobs=n_jobs)(
-                delayed(_get_env)(var_name) for i in range(2)
-            )
-        assert results == ["1", "1"]
+            results = Parallel(n_jobs=2)(delayed(_get_limit)() for _ in range(2))
+        assert results == [1, 1]
 
     finally:
         if original_var_value is None:
             del os.environ[var_name]
         else:
             os.environ[var_name] = original_var_value
+
+
+@pytest.mark.thread_unsafe  # involves global mutable state in os.environ
+@with_multiprocessing
+@parametrize(
+    ["var_name", "lib_class_name"],
+    [
+        ("OPENBLAS_NUM_THREADS", "OpenBLASController"),
+        ("MKL_NUM_THREADS", "MKLController"),
+        ("OMP_NUM_THREADS", "OpenMPController"),
+    ],
+)
+@pytest.mark.parametrize("backend", ["threading", "loky", "sequential"])
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_env_vars_adjust_limit(backend, n_jobs, var_name, lib_class_name):
+    """Environment variables that limit BLAS/OpenMP affect workers' limits
+
+    So e.g. setting OMP_NUM_THREADS will limit OpenMP in a way that percolates
+    down to worker's OpenMP limits.
+    """
+    if joblib.cpu_count() < 4:
+        pytest.skip("Need at least 4 cores")
+
+    lib_class = getattr(threadpoolctl, lib_class_name)
+    if not any(
+        isinstance(lib, lib_class) for lib in ThreadpoolController().lib_controllers
+    ):
+        pytest.skip("Relevant library not loaded")
+
+    code = f"""\
+import os
+
+try:
+    import numpy
+except ImportError:
+    pass
+try:
+    from ._openmp_test_helper.parallel_sum import parallel_sum
+except ImportError:
+    pass
+from threadpoolctl import ThreadpoolController
+import threadpoolctl
+from joblib import Parallel, delayed, cpu_count
+
+# Because we have at least 4 cores, and n_jobs is 1 or 2, we can expect by
+# default a limit of >=2 for OpenMP or BLAS. And the env variable will
+# override that for the relevant libraries.
+def get_limits():
+    controller = ThreadpoolController()
+    return {{
+        lib.get_num_threads()
+        for lib in controller.lib_controllers
+        if isinstance(lib, threadpoolctl.{lib_class_name})
+    }}
+
+[result] = Parallel(backend="{backend}", n_jobs={n_jobs})([delayed(get_limits)()])
+# Library overridden with env variable gets 1.
+assert result <= {{1}}, result
+"""
+    env = os.environ.copy()
+    env[var_name] = "1"
+    check_subprocess_call([sys.executable, "-c", code], env=env)
+
+
+@pytest.mark.thread_unsafe  # OpenBLAS's pool is a process-wide shared resource
+@with_multiprocessing
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_controlling_thread_openblas_non_openmp(n_jobs):
+    """OpenBLAS controlling thread gets cleared appropriately.
+
+    OpenBLAS without OpenMP has a concept of a controlling thread in
+    threadpoolctl, make sure it's cleared at the end of Parallel.
+    """
+    openblas_controller = ThreadpoolController().select(internal_api="openblas")
+
+    if not openblas_controller.lib_controllers:
+        pytest.skip("requires OpenBLAS.")
+
+    if cpu_count() < 3:
+        pytest.skip("Need at least 3 cores")
+
+    ok = []
+    for openblas_lib in openblas_controller.lib_controllers:
+        if (
+            openblas_lib.threading_layer == "openmp"
+            or openblas_lib.get_num_threads() < 3
+        ):
+            continue
+        else:
+            ok.append(openblas_lib)
+    if not ok:
+        pytest.skip("No non-OpenMP-based OpenBLAS available")
+
+    openblas_lib = ok[0]
+
+    # For n_jobs=1 this will become sequential backend, so we can test both:
+    Parallel(backend="threading", n_jobs=n_jobs, return_as="list")(
+        delayed(lambda: None)() for _ in range(2)
+    )
+
+    # Now that Parallel is done, we should be able to set limits from another
+    # thread:
+    current = openblas_lib.get_num_threads()
+    assert current > 1
+
+    t = Thread(target=lambda: openblas_lib.set_num_threads(1))
+    t.start()
+    t.join()
+    assert openblas_lib.get_num_threads() == 1
+    openblas_lib.set_num_threads(current)
+    # Note that the `reset_openblas_controlling_thread` fixure in conftest.py
+    # always ensures that any thread control ownership is force-released between
+    # tests so we don't need to do it here.
+
+
+@pytest.mark.thread_unsafe  # OpenBLAS-pthreads's pool is a process-wide shared resource
+@with_multiprocessing
+def test_openblas_restored_num_threads():
+    """OpenBLAS-pthreads gets number of threads restored correctly.
+
+    OpenBLAS without OpenMP has a concept of a controlling thread in
+    threadpoolctl, make sure it's cleared at the end of Parallel.
+    """
+    version = [int(v) for v in threadpoolctl.__version__.split(".")[:3]]
+    if (int(version[0]), int(version[1])) <= (3, 8):
+        pytest.skip("requires threadpoolctl 3.9.0 or later")
+
+    openblas_controller = ThreadpoolController().select(internal_api="openblas")
+    if not openblas_controller.lib_controllers:
+        pytest.skip("requires OpenBLAS.")
+
+    openblas_lib = openblas_controller.lib_controllers[0]
+    orig_n_threads = openblas_lib.get_num_threads()
+
+    results = []
+
+    def task(_):
+        results.append("ok")
+
+    def call_parallel(n_jobs):
+        for _ in range(20):
+            Parallel(n_jobs=n_jobs, backend="threading")(
+                delayed(task)(i) for i in range(n_jobs)
+            )
+            with Parallel(n_jobs=n_jobs, backend="threading") as parallel:
+                parallel(delayed(task)(i) for i in range(n_jobs))
+
+    # Check both threading and sequential backends:
+    for parallelism_levels in [[2, 3, 4], [1, 1, 1]]:
+        threads = [
+            threading.Thread(target=call_parallel, args=(n,))
+            for n in parallelism_levels
+        ]
+
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert len(results) == 20 * sum(parallelism_levels) * 2
+        del results[:]
+        assert openblas_lib.get_num_threads() == orig_n_threads
 
 
 @with_multiprocessing
@@ -2499,6 +2708,9 @@ def test_set_env_initializer(request) -> None:
     """
     ``_SetEnvInitializer()`` sets environment variables and optionally calls an
     initializer.
+
+    (It also sets limits but that is tested by
+    test_respect_threadpoolctl_limits.)
     """
     k1 = str(uuid4())
     k2 = str(uuid4())
@@ -2509,7 +2721,7 @@ def test_set_env_initializer(request) -> None:
 
     request.addfinalizer(cleanup)
 
-    svi = _SetEnvInitializer({k1: "A", k2: "B"}, None)
+    svi = _SetEnvInitializer({k1: "A", k2: "B"}, [], None)
     assert k1 not in os.environ
     assert k2 not in os.environ
     svi()
@@ -2517,12 +2729,131 @@ def test_set_env_initializer(request) -> None:
     assert os.environ[k2] == "B"
 
     mylist = []
-    svi = _SetEnvInitializer({k1: "C", k2: "D"}, mylist.append)
+    svi = _SetEnvInitializer({k1: "C", k2: "D"}, [], mylist.append)
     assert not mylist
     svi(123)
     assert os.environ[k1] == "C"
     assert os.environ[k2] == "D"
     assert mylist == [123]
+
+
+@with_multiprocessing
+@pytest.mark.skipif(CONTROLLING_THREAD_OWNERSHIP is None, reason="old threadpoolctl")
+@pytest.mark.parametrize("backend", ["threading", "sequential"])
+def test_threading_backend_shutdown_on_error(backend):
+    """
+    Shutting down a threadpoolctl-using backend with an error doesn't
+    over-terminate.
+    """
+
+    def fail():
+        raise ValueError("boom")
+
+    try:
+        Parallel(n_jobs=2, backend=backend)(delayed(fail)() for _ in range(2))
+    except ValueError:
+        pass
+    assert CONTROLLING_THREAD_OWNERSHIP.count == 0
+
+
+@pytest.mark.thread_unsafe  # thread pool limits might hit shared pool
+@pytest.mark.skipif(
+    [int(v) for v in threadpoolctl.__version__.split(".")[:2]] < [3, 9],
+    reason="API only present in threadpoolctl 3.9 or later",
+)
+def test_threaded_backend_does_not_limit_everything_in_workers():
+    """
+    Ensure that ``LibController.should_be_set_in_worker_threads`` is respected.
+    """
+    controller = ThreadpoolController()
+    expected_to_be_set_in_threads = {
+        lib.filepath
+        for lib in controller.lib_controllers
+        if lib.should_be_set_in_worker_threads()
+    }
+
+    limits = []
+
+    def check():
+        # Once we're in a thread context, shouldn't be setting non-OpenMP
+        # OpenBLAS limits:
+        limits.extend(_MAX_CORES.split_threadpoolctl_limits(1))
+
+    Parallel(backend="threading", n_jobs=2)([delayed(check)() for _ in range(2)])
+    assert {d["filepath"] for d in limits} == expected_to_be_set_in_threads
+
+
+@pytest.mark.thread_unsafe  # thread pool limits might hit shared pool
+@pytest.mark.parametrize("backend", ALL_VALID_BACKENDS)
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_respect_threadpoolctl_limits(backend, n_jobs):
+    if not threadpool_info():
+        pytest.skip("No threadpoolctl libraries loaded")
+
+    def summarize(info):
+        return {i["num_threads"] for i in info}
+
+    with threadpoolctl.threadpool_limits(limits=1):
+        assert summarize(threadpool_info()) == {1}
+        results = Parallel(backend=backend, n_jobs=n_jobs)(
+            [delayed(threadpool_info)() for _ in range(2)]
+        )
+        for result in results:
+            assert summarize(result) == {1}, result
+
+
+class FakeBackend(_parallel_backends.ParallelBackendBase):
+    """A fake backend."""
+
+    def effective_n_jobs(self, n_jobs):
+        # Not actually used in tests below:
+        return 999
+
+
+@pytest.mark.parametrize("effective_n_jobs", [1, 2, 3])
+def test_prepare_worker_env_inner_max_num_threads(effective_n_jobs):
+    backend = FakeBackend(inner_max_num_threads=7)
+    env = backend._prepare_worker_env(effective_n_jobs)
+    for var in ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"]:
+        assert env[var] == "7"
+    for var in backend.MAX_NUM_THREADS_VARS:
+        assert env[var] == "7"
+
+
+@pytest.mark.thread_unsafe  # thread pool limits might hit shared pool
+@pytest.mark.skipif(cpu_count() < 4, reason="need 4 cores")
+@pytest.mark.parametrize("effective_n_jobs", [1, 2])
+def test_prepare_worker_env(effective_n_jobs):
+    """
+    With ``inner_max_num_threads`` not set, split based on threadpoolctl
+    limits.
+    """
+    backend = FakeBackend()
+    controller = ThreadpoolController()
+    loaded_envs = set()
+    unloaded_envs = ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"]
+    for lib in controller.lib_controllers:
+        for klass, name in [
+            (threadpoolctl.OpenBLASController, "OPENBLAS_NUM_THREADS"),
+            (threadpoolctl.MKLController, "MKL_NUM_THREADS"),
+            (threadpoolctl.OpenMPController, "OMP_NUM_THREADS"),
+        ]:
+            if isinstance(lib, klass):
+                loaded_envs.add(name)
+                try:
+                    unloaded_envs.remove(name)
+                except ValueError:
+                    pass
+    with threadpoolctl.threadpool_limits(limits=4):
+        env = backend._prepare_worker_env(effective_n_jobs)
+
+    # Loaded MKL/OpenBLAS/OpenMP impacted by threadpool limit:
+    for var in loaded_envs:
+        assert env[var] == str(max(4 // effective_n_jobs, 1))
+
+    # All other libs just allocate from available cores:
+    for var in backend.MAX_NUM_THREADS_VARS + unloaded_envs:
+        assert env[var] == str(max(cpu_count() // effective_n_jobs, 1))
 
 
 @pytest.mark.thread_unsafe  # patches the batch callback class
