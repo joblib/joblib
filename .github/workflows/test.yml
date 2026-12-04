@@ -127,6 +127,10 @@ jobs:
             os: ubuntu-latest
             PYTHON_VERSION: "oldest_supported"
             THREADPOOLCTL: "threadpoolctl==3.7.0"
+          - name: unreleased-threadpoolctl
+            os: ubuntu-latest
+            PYTHON_VERSION: "latest_supported"
+            THREADPOOLCTL: "git+https://github.com/joblib/threadpoolctl.git"
 
     env: ${{ matrix }}
 
