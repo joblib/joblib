@@ -1984,8 +1984,6 @@ class Parallel(Logger):
         self._aborted = False
 
     def __call__(self, iterable):
-        """Main function to dispatch parallel tasks."""
-
         self._reset_run_tracking()
         self.n_tasks = len(iterable) if hasattr(iterable, "__len__") else None
         self._start_time = time.time()
@@ -2064,6 +2062,8 @@ class Parallel(Logger):
                 pre_dispatch = eval_expr(pre_dispatch.replace("n_jobs", str(n_jobs)))
             self._pre_dispatch_amount = pre_dispatch = int(pre_dispatch)
             if pre_dispatch < 1:
+                if not self._managed_backend:
+                    self._backend.terminate()
                 raise ValueError(
                     "pre_dispatch must be 'all' or a positive number of "
                     f"batches, got: {self.pre_dispatch!r}"
