@@ -47,6 +47,11 @@ In Development
   ``type(...)``.
   https://github.com/joblib/joblib/pull/1928
 
+- Fix ``joblib.hash`` (and hence ``Memory``) giving the same hash to different
+  dicts or sets with unorderable keys, for instance any ``OrderedDict`` with
+  mixed-type keys and an empty one.
+  https://github.com/joblib/joblib/pull/1916
+
 - Fix ``Memory().cache`` to work on functions having positional-only arguments.
   Using "*" keyword argument in cached function is also now possible.
   https://github.com/joblib/joblib/pull/1936
