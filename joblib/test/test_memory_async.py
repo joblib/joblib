@@ -1,6 +1,7 @@
 import asyncio
 import gc
 import shutil
+from functools import partial
 
 import pytest
 
@@ -308,6 +309,68 @@ def test_memory_class_with_async_call_uses_sync_wrapper(tmp_path):
     assert isinstance(cached, MemorizedFunc)
     assert not isinstance(cached, AsyncMemorizedFunc)
 
+    instance = cached(7)
+    assert isinstance(instance, _AsyncCallClass)
+    assert instance.value == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["disk", "none"])
+@pytest.mark.parametrize("nested", [False, True])
+async def test_memory_async_callable_instance_partial(tmp_path, location, nested):
+    """functools.partial around an async callable instance still gets
+    the async wrapper, with and without an enabled disk cache."""
+
+    class Adder:
+        def __init__(self):
+            self.calls = []
+
+        async def __call__(self, x, y=1):
+            await asyncio.sleep(0)
+            self.calls.append((x, y))
+            return x + y
+
+    adder = Adder()
+    func = partial(adder, y=2)
+    if nested:
+        func = partial(func)
+
+    memory = Memory(
+        location=tmp_path if location == "disk" else None, verbose=0
+    )
+    cached = memory.cache(func)
+    if location == "disk":
+        assert isinstance(cached, AsyncMemorizedFunc)
+    else:
+        assert isinstance(cached, AsyncNotMemorizedFunc)
+
+    assert await cached(1) == 3
+    assert await cached(1) == 3
+    if location == "disk":
+        assert adder.calls == [(1, 2)]
+        assert cached.check_call_in_cache(1)
+    else:
+        # No cache: both awaits run the callable.
+        assert adder.calls == [(1, 2), (1, 2)]
+
+    out, metadata = await cached.call(2)
+    assert out == 4
+    assert isinstance(metadata, dict)
+
+    result = await cached.call_and_shelve(3)
+    assert result.get() == 5
+
+
+def test_memory_partial_of_sync_instance_and_class_stay_sync(tmp_path):
+    """Unwrapping partials must not turn sync instances or classes async."""
+    cached = Memory(location=tmp_path, verbose=0).cache(partial(_SyncCallable()))
+    assert isinstance(cached, MemorizedFunc)
+    assert not isinstance(cached, AsyncMemorizedFunc)
+    assert cached(1) == 2
+
+    cached = Memory(location=tmp_path, verbose=0).cache(partial(_AsyncCallClass))
+    assert isinstance(cached, MemorizedFunc)
+    assert not isinstance(cached, AsyncMemorizedFunc)
     instance = cached(7)
     assert isinstance(instance, _AsyncCallClass)
     assert instance.value == 7

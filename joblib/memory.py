@@ -60,6 +60,8 @@ def _is_coroutine_function(func):
     whose ``__call__`` is async. Classes are excluded: calling a class
     builds an instance, even when its ``__call__`` is async.
     """
+    while isinstance(func, functools.partial):
+        func = func.func
     if inspect.iscoroutinefunction(func):
         return True
     if isinstance(func, type):
