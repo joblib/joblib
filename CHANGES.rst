@@ -8,6 +8,12 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- ``Memory`` now writes its automatic ``.gitignore`` file inside the folder
+  where cached items are stored, and never in its parent. ``Memory(".")`` used
+  to create a ``.gitignore`` containing ``*`` in the current directory, which
+  hid the whole project from git when it had no ``.gitignore`` there yet.
+  A ``.gitignore`` left there by an earlier version can be deleted by hand.
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967
