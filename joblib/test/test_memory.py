@@ -923,6 +923,38 @@ def test_memory_in_memory_function_code_change(tmpdir):
         assert f(1, 2) == 2
 
 
+def test_memory_in_memory_function_code_change_decorated(tmpdir):
+    # Non-regression test for the #1746 follow-up: the cache invalidation
+    # guards in MemorizedFunc watched the decorator wrapper's __code__,
+    # so changing the wrapped function's code in place was never noticed
+    # and stale results were returned.
+    def _decorator(func):
+        @functools.wraps(func)
+        def inner(*args, **kwargs):
+            return func(*args, **kwargs)
+
+        return inner
+
+    def _function_to_cache(a, b):
+        # Just a place holder function to be mutated by tests
+        pass
+
+    _function_to_cache.__code__ = _sum.__code__
+
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    f = memory.cache(_decorator(_function_to_cache))
+
+    assert f(1, 2) == 3
+    assert f(1, 2) == 3
+
+    with warns(JobLibCollisionWarning):
+        # Check that inline modification of the wrapped function triggers
+        # a cache invalidation, just like for an undecorated function
+        _function_to_cache.__code__ = _product.__code__
+        assert f(1, 2) == 2
+        assert f(1, 2) == 2
+
+
 def test_clear_memory_with_none_location():
     memory = Memory(location=None)
     memory.clear()

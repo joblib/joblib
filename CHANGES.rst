@@ -19,6 +19,11 @@ In Development
   properly inspected for changes.
   https://github.com/joblib/joblib/pull/1746
 
+- Fix stale cache hits for ``Memory``-cached decorated functions: the code
+  change detection guards now follow ``__wrapped__`` like ``get_func_code``
+  does since #1746, so changing the wrapped function's code invalidates the
+  cache instead of returning the old result.
+
 - Preserve the values and shared-memory writes of reversed memmap-backed
   array views passed to ``Parallel`` workers.
   https://github.com/joblib/joblib/pull/1872
