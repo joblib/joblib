@@ -573,10 +573,16 @@ class MemorizedFunc(Logger):
     def func_code_info(self):
         # 3-tuple property containing: the function source code, source file,
         # and first line of the code inside the source file
-        if hasattr(self.func, "__code__"):
+        # Follow __wrapped__ like get_func_code does (#1746): the guard must
+        # watch the wrapped function's code, not the wrapper's, otherwise a
+        # change to a decorated function's implementation is never noticed.
+        func = self.func
+        while hasattr(func, "__wrapped__"):
+            func = func.__wrapped__
+        if hasattr(func, "__code__"):
             if self._func_code_id is None:
-                self._func_code_id = id(self.func.__code__)
-            elif id(self.func.__code__) != self._func_code_id:
+                self._func_code_id = id(func.__code__)
+            elif id(func.__code__) != self._func_code_id:
                 # Be robust to dynamic reassignments of self.func.__code__
                 self._func_code_info = None
 
@@ -662,7 +668,14 @@ class MemorizedFunc(Logger):
 
     def _hash_func(self):
         """Hash a function to key the online cache"""
-        func_code_h = hash(getattr(self.func, "__code__", None))
+        # Follow __wrapped__ like get_func_code does (#1746): for a
+        # decorated function the wrapper's code never changes when the
+        # wrapped implementation does, so hashing the wrapper's code
+        # would keep reporting the function as unchanged.
+        func = self.func
+        while hasattr(func, "__wrapped__"):
+            func = func.__wrapped__
+        func_code_h = hash(getattr(func, "__code__", None))
         return id(self.func), hash(self.func), func_code_h
 
     def _write_func_code(self, func_code, first_line):
