@@ -186,14 +186,15 @@ def test_parallel_call_cached_function_defined_in_jupyter(tmpdir, call_before_re
         memory = Memory(location=tmpdir.strpath, verbose=0)
         cached_f = memory.cache(f)
 
-        # The store backend should contain both the function directory
-        # and 'store_backend_info.json'
-        assert len(os.listdir(tmpdir / "joblib")) == 2
+        # The store backend should contain the function directory,
+        # 'store_backend_info.json' and '.gitignore'
         tmpdir_entries = os.listdir(tmpdir / "joblib")
-        assert any("ipython-input" in entry for entry in tmpdir_entries)
-        f_cache_relative_directory = tmpdir_entries[
-            0 if "ipython-input" in tmpdir_entries[0] else 1
+        assert len(tmpdir_entries) == 3
+        f_cache_relative_directory = [
+            entry for entry in tmpdir_entries if "ipython-input" in entry
         ]
+        assert len(f_cache_relative_directory) == 1
+        f_cache_relative_directory = f_cache_relative_directory[0]
 
         f_cache_directory = tmpdir / "joblib" / f_cache_relative_directory
 
@@ -1179,7 +1180,10 @@ def test_memory_clear(tmpdir):
     memory, _, g = _setup_toy_cache(tmpdir)
     memory.clear()
 
-    assert os.listdir(memory.store_backend.location) == ["store_backend_info.json"]
+    assert sorted(os.listdir(memory.store_backend.location)) == [
+        ".gitignore",
+        "store_backend_info.json",
+    ]
 
     # Check that the cache for functions hash is also reset.
     assert not g._check_previous_func_code(stacklevel=4)
@@ -1884,6 +1888,27 @@ class TestAutoGitignore:
 
         gitignore_file = location / ".gitignore"
         assert gitignore_file.exists()
+        assert gitignore_file.read_text() == "# Created by joblib automatically.\n*\n"
+
+    @parametrize("location_type", [str, Path])
+    def test_memory_does_not_create_gitignore_outside_store(
+        self, tmpdir, location_type
+    ):
+        """Test that the `.gitignore` file is written in the store folder and
+        never in its parent, which can be the user's project directory."""
+        project = Path(tmpdir.mkdir("project"))
+        if location_type is str:
+            # Items are stored in "project/joblib".
+            location = str(project)
+        else:
+            # Items are stored in "project/joblib" too.
+            location = project / "joblib"
+
+        mem = Memory(location)
+        mem.cache(id)(0)
+
+        assert not (project / ".gitignore").exists()
+        gitignore_file = project / "joblib" / ".gitignore"
         assert gitignore_file.read_text() == "# Created by joblib automatically.\n*\n"
 
     def test_memory_does_not_overwrite_existing_gitignore(self, tmpdir):

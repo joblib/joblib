@@ -617,18 +617,12 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
         if info["cache_version"] == 1:
             self._split_id = types.MethodType(_old_split_id, self)
 
-        # Automatically add `.gitignore` file to the cache folder.
-        # XXX: the condition is necessary because in `Memory.__init__`, the user
-        # passed `location` param is modified to be either `{location}` or
-        # `{location}/joblib` depending on input type (`pathlib.Path` vs `str`).
-        # The proper resolution of this inconsistency is tracked in:
-        # https://github.com/joblib/joblib/issues/1684
-        cache_directory = (
-            os.path.dirname(location)
-            if os.path.dirname(location) and os.path.basename(location) == "joblib"
-            else location
-        )
-        gitignore = os.path.join(cache_directory, ".gitignore")
+        # Automatically add a `.gitignore` file to the store folder. It is
+        # written in `location` itself, never in its parent: `Memory(".")`
+        # stores items in "./joblib", and a "*" pattern in "./.gitignore" would
+        # hide the user's whole project from git. A `.gitignore` in "./joblib"
+        # keeps the cache out of version control just as well.
+        gitignore = os.path.join(location, ".gitignore")
         if not os.path.exists(gitignore):
             try:
                 with open(gitignore, "w") as file:
