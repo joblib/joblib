@@ -335,9 +335,7 @@ async def test_memory_async_callable_instance_partial(tmp_path, location, nested
     if nested:
         func = partial(func)
 
-    memory = Memory(
-        location=tmp_path if location == "disk" else None, verbose=0
-    )
+    memory = Memory(location=tmp_path if location == "disk" else None, verbose=0)
     cached = memory.cache(func)
     if location == "disk":
         assert isinstance(cached, AsyncMemorizedFunc)
