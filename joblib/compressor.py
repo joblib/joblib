@@ -381,18 +381,33 @@ class BinaryZlibFile(io.BufferedIOBase):
             return False
         # Depending on the input data, our call to the decompressor may not
         # return any data. In this case, try again after reading another block.
+        starting_next_stream = False
         while self._buffer_offset == len(self._buffer):
-            try:
+            if self._decompressor.eof:
                 rawblock = self._decompressor.unused_data or self._fp.read(_BUFFER_SIZE)
                 if not rawblock:
-                    raise EOFError
-            except EOFError:
-                # End-of-stream marker and end of file. We're good.
-                self._mode = _MODE_READ_EOF
-                self._size = self._pos
-                return False
+                    # End-of-stream marker and end of file. We're good.
+                    self._mode = _MODE_READ_EOF
+                    self._size = self._pos
+                    return False
+                # Continue to next concatenated stream.
+                self._decompressor = zlib.decompressobj(self.wbits)
+                starting_next_stream = True
             else:
+                rawblock = self._fp.read(_BUFFER_SIZE)
+                if not rawblock:
+                    self._mode = _MODE_READ_EOF
+                    self._size = self._pos
+                    return False
+            try:
                 self._buffer = self._decompressor.decompress(rawblock)
+            except zlib.error:
+                if starting_next_stream:
+                    # Trailing data isn't a valid compressed stream; ignore it.
+                    self._mode = _MODE_READ_EOF
+                    self._size = self._pos
+                    return False
+                raise
             self._buffer_offset = 0
         return True
 
