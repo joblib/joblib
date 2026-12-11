@@ -33,6 +33,7 @@ from joblib.compressor import (
     _COMPRESSORS,
     _LZ4_PREFIX,
     LZ4_NOT_INSTALLED_ERROR,
+    BinaryGzipFile,
     BinaryZlibFile,
     CompressorWrapper,
 )
@@ -1045,6 +1046,107 @@ def test_binary_zlibfile_invalid_filename_type(bad_file):
     with raises(TypeError) as excinfo:
         BinaryZlibFile(bad_file, "rb")
     excinfo.match("filename must be a str or bytes object, or a file")
+
+
+@parametrize(
+    "file_cls, compress_func",
+    [(BinaryZlibFile, zlib.compress), (BinaryGzipFile, gzip.compress)],
+)
+def test_binary_zlibfile_concatenated_streams(file_cls, compress_func):
+    # Non-regression test for #1161: reading concatenated zlib/gzip streams
+    # must decompress all members instead of looping infinitely on unused_data.
+    data = compress_func(b"12345") + compress_func(b"67890")
+    with file_cls(io.BytesIO(data), "rb") as fz:
+        assert fz.read() == b"1234567890"
+        assert fz.read() == b""
+        assert fz.seek(0, io.SEEK_END) == 10
+        fz.seek(0)
+        assert fz.read(3) == b"123"
+        assert fz.read(4) == b"4567"
+        assert fz.read() == b"890"
+
+    # Empty member followed by a non-empty member
+    data_with_empty = compress_func(b"") + compress_func(b"abc")
+    with file_cls(io.BytesIO(data_with_empty), "rb") as fz:
+        assert fz.read() == b"abc"
+
+    # Second member starting on an exact read boundary (unused_data is empty
+    # when the first stream reaches EOF) or split across reads (first 1 byte
+    # in unused_data, remainder in the next underlying read).
+    first_stream = compress_func(b"first-member")
+    second_stream = compress_func(b"second-member")
+    for split_offset in (0, 1):
+
+        class _ChunkedBytesIO(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell() == 0:
+                    return super().read(len(first_stream) + split_offset)
+                return super().read(size)
+
+        with file_cls(_ChunkedBytesIO(first_stream + second_stream), "rb") as fz:
+            assert fz.read() == b"first-membersecond-member"
+
+
+@parametrize(
+    "file_cls, compress_func",
+    [(BinaryZlibFile, zlib.compress), (BinaryGzipFile, gzip.compress)],
+)
+@parametrize("trailing", [b"trailing garbage", b"\x00\x00\x00\x00", b"\x00"])
+def test_binary_zlibfile_trailing_data(file_cls, compress_func, trailing):
+    # Trailing non-compressed data after a valid stream should terminate at
+    # EOF rather than looping infinitely and leaking memory (#1161).
+    first_stream = compress_func(b"valid payload")
+    with file_cls(io.BytesIO(first_stream + trailing), "rb") as fz:
+        assert fz.read() == b"valid payload"
+        assert fz.read() == b""
+
+    # Trailing garbage split across two underlying reads (1 byte in
+    # unused_data, rest in the following read).
+    if len(trailing) > 1:
+
+        class _SplitTrailingBytesIO(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell() == 0:
+                    return super().read(len(first_stream) + 1)
+                return super().read(size)
+
+        with file_cls(_SplitTrailingBytesIO(first_stream + trailing), "rb") as fz:
+            assert fz.read() == b"valid payload"
+
+    # A corrupted initial stream must still raise zlib.error.
+    with raises(zlib.error):
+        with file_cls(io.BytesIO(b"not a valid compressed stream"), "rb") as fz:
+            fz.read()
+
+
+@parametrize("compress", [True, "zlib", "gzip"])
+def test_load_concatenated_compressed_dumps(tmpdir, compress):
+    # Non-regression test for #1161: loading from a file containing multiple
+    # compressed dumps must not enter an infinite loop / OOM.
+    filename = tmpdir.join("multi.pkl").strpath
+    with open(filename, "wb") as f:
+        numpy_pickle.dump({"a": 1}, f, compress=compress)
+        numpy_pickle.dump({"b": 2}, f, compress=compress)
+
+    assert numpy_pickle.load(filename) == {"a": 1}
+
+    with open(filename, "rb") as f:
+        assert numpy_pickle.load(f) == {"a": 1}
+        with raises(EOFError):
+            numpy_pickle.load(f)
+
+    # A single pickled payload split across two concatenated gzip members
+    # (valid RFC 1952 multi-member gzip file) must load cleanly.
+    if compress == "gzip":
+        raw_buf = io.BytesIO()
+        numpy_pickle.dump({"key": list(range(100))}, raw_buf, compress=False)
+        raw_bytes = raw_buf.getvalue()
+        mid = len(raw_bytes) // 2
+        multi_member_gz = tmpdir.join("multi_member.pkl.gz").strpath
+        with open(multi_member_gz, "wb") as f:
+            f.write(gzip.compress(raw_bytes[:mid]))
+            f.write(gzip.compress(raw_bytes[mid:]))
+        assert numpy_pickle.load(multi_member_gz) == {"key": list(range(100))}
 
 
 ###############################################################################
