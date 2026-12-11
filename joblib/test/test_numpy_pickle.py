@@ -1055,15 +1055,15 @@ def test_binary_zlibfile_invalid_filename_type(bad_file):
 def test_binary_zlibfile_concatenated_streams(file_cls, compress_func):
     # Non-regression test for #1161: reading concatenated zlib/gzip streams
     # must decompress all members instead of looping infinitely on unused_data.
-    data = compress_func(b"hello") + compress_func(b"world")
+    data = compress_func(b"12345") + compress_func(b"67890")
     with file_cls(io.BytesIO(data), "rb") as fz:
-        assert fz.read() == b"helloworld"
+        assert fz.read() == b"1234567890"
         assert fz.read() == b""
         assert fz.seek(0, io.SEEK_END) == 10
         fz.seek(0)
-        assert fz.read(3) == b"hel"
-        assert fz.read(4) == b"lowo"
-        assert fz.read() == b"rld"
+        assert fz.read(3) == b"123"
+        assert fz.read(4) == b"4567"
+        assert fz.read() == b"890"
 
     # Empty member followed by a non-empty member
     data_with_empty = compress_func(b"") + compress_func(b"abc")
