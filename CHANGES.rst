@@ -12,6 +12,9 @@ In Development
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967
 
+- Fix prewarming of memory-mapped arrays with structured dtypes before
+  dispatching them to worker processes.
+
 - Respect ``prewarm="auto"`` when using shared memory for temporary arrays,
   avoiding an unnecessary full read before dispatching work to processes.
 
