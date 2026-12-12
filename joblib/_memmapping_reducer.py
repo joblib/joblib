@@ -494,12 +494,11 @@ class ArrayMemmapForwardReducer(object):
                     os.chmod(dumped_filename, FILE_PERMISSIONS)
 
                 if self._prewarm:
-                    # Warm up the data by accessing it. This operation ensures
-                    # that the disk access required to create the memmapping
-                    # file are performed in the reducing process and avoids
-                    # concurrent memmap creation in multiple children
-                    # processes.
-                    load(filename, mmap_mode=self._mmap_mode).max()
+                    # Warm the file cache in the parent before workers read it.
+                    # Read bytes since structured dtypes have no maximum.
+                    # Ravel in memory order to avoid copying Fortran arrays.
+                    mapped = load(filename, mmap_mode=self._mmap_mode)
+                    mapped.ravel(order="K").view(np.uint8).max()
 
             else:
                 util.debug(

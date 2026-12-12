@@ -231,6 +231,23 @@ def test_memmapping_pool_prewarm(
 
 @with_numpy
 @with_multiprocessing
+@parametrize("order", ["C", "F"])
+def test_memmapping_pool_prewarm_structured_array(tmp_path, order):
+    array = np.array(
+        [[(1, 0.25), (2, 0.5)], [(3, 0.75), (4, 1.0)]],
+        dtype=[("label", "i4"), ("score", "f8")],
+        order=order,
+    )
+    with MemmappingPool(
+        processes=2, temp_folder=str(tmp_path), max_nbytes=1, prewarm=True
+    ) as pool:
+        result = pool.apply(check_memmap_and_send_back, (array,))
+
+    np.testing.assert_array_equal(result, array)
+
+
+@with_numpy
+@with_multiprocessing
 def test_memmap_based_array_reducing(tmpdir):
     """Check that it is possible to reduce a memmap backed array"""
     assert_array_equal = np.testing.assert_array_equal
