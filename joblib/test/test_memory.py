@@ -1138,6 +1138,46 @@ def test_memory_reduce_size_items_limit(tmpdir):
     assert cache_items == []
 
 
+@parametrize("limit", ["bytes_limit", "items_limit"])
+@parametrize("value", [-1, float("nan"), float("-inf")])
+@parametrize("populated", [False, True])
+def test_memory_reduce_size_rejects_invalid_limits(tmp_path, limit, value, populated):
+    memory = Memory(tmp_path, verbose=0)
+    cached = memory.cache(f)
+    if populated:
+        cached(3)
+    before = memory.store_backend.get_items()
+
+    with pytest.raises(ValueError, match=f"{limit}.*non-negative"):
+        memory.reduce_size(**{limit: value})
+
+    assert memory.store_backend.get_items() == before
+    if populated:
+        assert cached.check_call_in_cache(3)
+
+
+def test_memory_reduce_size_rejects_negative_byte_string(tmp_path):
+    memory = Memory(tmp_path, verbose=0)
+    cached = memory.cache(f)
+    cached(3)
+
+    with pytest.raises(ValueError, match="bytes_limit.*non-negative"):
+        memory.reduce_size(bytes_limit="-1K")
+
+    assert cached.check_call_in_cache(3)
+
+
+@parametrize("limit", ["bytes_limit", "items_limit"])
+def test_memory_reduce_size_zero_limit_still_clears_cache(tmp_path, limit):
+    memory = Memory(tmp_path, verbose=0)
+    cached = memory.cache(f)
+    cached(3)
+
+    memory.reduce_size(**{limit: 0})
+
+    assert not cached.check_call_in_cache(3)
+
+
 def test_memory_reduce_size_age_limit(tmpdir):
     import datetime
     import time

@@ -4,6 +4,9 @@ Release Notes
 In Development
 --------------
 
+- Reject negative or NaN byte and item limits in ``Memory.reduce_size``
+  instead of deleting cached results.
+
 .. note::
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.

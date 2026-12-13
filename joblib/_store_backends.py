@@ -339,6 +339,11 @@ class StoreBackendMixin(object):
         if isinstance(bytes_limit, str):
             bytes_limit = memstr_to_bytes(bytes_limit)
 
+        for name, limit in (("bytes_limit", bytes_limit), ("items_limit", items_limit)):
+            # NaN also fails this comparison and would otherwise delete every item.
+            if limit is not None and not limit >= 0:
+                raise ValueError(f"{name} has to be non-negative")
+
         items = self.get_items()
         if not items:
             return []

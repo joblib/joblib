@@ -1169,15 +1169,15 @@ class Memory(Logger):
         Parameters
         ----------
         bytes_limit: int | str, optional
-            Limit in bytes of the size of the cache. By default, the size of
-            the cache is unlimited. When reducing the size of the cache,
+            Non-negative limit on the cache size in bytes. By default, the
+            cache size is unlimited. When reducing the size of the cache,
             ``joblib`` keeps the most recently accessed items first. If a
             str is passed, it is converted to a number of bytes using units
             { K | M | G} for kilo, mega, giga.
 
         items_limit: int, optional
-            Number of items to limit the cache to.  By default, the number of
-            items in the cache is unlimited.  When reducing the size of the
+            Non-negative limit on the number of cached items. By default, the
+            number of items is unlimited. When reducing the size of the
             cache, ``joblib`` keeps the most recently accessed items first.
 
         age_limit: datetime.timedelta, optional
