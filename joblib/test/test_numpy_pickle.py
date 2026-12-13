@@ -896,6 +896,18 @@ def test_file_handle_persistence(tmpdir):
                 assert obj_reloaded_2 == obj
 
 
+@parametrize("compress", ["gzip", "bz2"])
+def test_load_compressed_across_buffer_boundary(compress):
+    # Leave just the first byte of the magic number in the first buffer.
+    stream = io.BytesIO()
+    numpy_pickle.dump(["weights", 42], stream, compress=compress)
+    header = b"version"
+    raw = io.BytesIO(header + stream.getvalue())
+    with io.BufferedReader(raw, buffer_size=len(header) + 1) as f:
+        assert f.read(len(header)) == header
+        assert numpy_pickle.load(f) == ["weights", 42]
+
+
 @with_numpy
 def test_in_memory_persistence():
     objs = [np.random.random((10, 10)), "some data"]

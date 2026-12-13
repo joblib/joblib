@@ -74,9 +74,19 @@ def _detect_compressor(fileobj):
     # Read the magic number in the first bytes of the file.
     max_prefix_len = _get_prefixes_max_len()
     if hasattr(fileobj, "peek"):
-        # Peek allows to read those bytes without moving the cursor in the
-        # file which.
         first_bytes = fileobj.peek(max_prefix_len)
+        # peek() may only return the bytes left in the current buffer, even
+        # when the rest of the magic number is available in the next one.
+        if (
+            len(first_bytes) < max_prefix_len
+            and hasattr(fileobj, "seekable")
+            and fileobj.seekable()
+        ):
+            position = fileobj.tell()
+            try:
+                first_bytes = fileobj.read(max_prefix_len)
+            finally:
+                fileobj.seek(position)
     else:
         # Fallback to seek if the fileobject is not peekable.
         first_bytes = fileobj.read(max_prefix_len)
