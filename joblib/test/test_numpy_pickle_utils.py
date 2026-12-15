@@ -28,3 +28,22 @@ def test_read_bytes_handles_short_reads():
 def test_read_bytes_raises_on_truncated_stream():
     with pytest.raises(ValueError, match="expected 5 bytes got 3"):
         _read_bytes(ShortReader(b"abc"), 5)
+
+
+class InterruptedReader(ShortReader):
+    def __init__(self, data):
+        super().__init__(data)
+        self.interrupted = False
+
+    def read(self, size=-1):
+        if self.tell() == 2 and not self.interrupted:
+            self.interrupted = True
+            raise BlockingIOError
+        return super().read(size)
+
+
+def test_read_bytes_retries_after_partial_read():
+    stream = InterruptedReader(b"abcdefgh")
+    assert _read_bytes(stream, 5) == b"abcde"
+    assert stream.interrupted
+    assert stream.read() == b"fgh"
