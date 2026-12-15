@@ -232,15 +232,13 @@ _BUFFER_SIZE = 8192
 class BinaryZlibFile(io.BufferedIOBase):
     """A file object providing transparent zlib (de)compression.
 
-    TODO python2_drop: is it still needed since we dropped Python 2 support A
     BinaryZlibFile can act as a wrapper for an existing file object, or refer
     directly to a named file on disk.
 
     Note that BinaryZlibFile provides only a *binary* file interface: data read
     is returned as bytes, and data to be written should be given as bytes.
 
-    This object is an adaptation of the BZ2File object and is compatible with
-    versions of python >= 2.7.
+    This object is an adaptation of the BZ2File object for zlib compression.
 
     If filename is a str or bytes object, it gives the name
     of the file to be opened. Otherwise, it should be a file object,
