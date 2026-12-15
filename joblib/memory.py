@@ -405,6 +405,12 @@ class MemorizedFunc(Logger):
         the callback is called with the cache entry's metadata as its sole
         argument. If it returns True, the cached result is returned, else the
         cache for these arguments is cleared and the result is recomputed.
+
+    coerce_mlayout: boolean
+        Make no difference between arrays with different memory layouts
+        (same content, but different strides). For instance, the inputs
+        np.ones((1, 2), order='C') and np.ones((1, 2), order='F') will share
+        the same cache entry.
     """
 
     # ------------------------------------------------------------------------
@@ -422,6 +428,7 @@ class MemorizedFunc(Logger):
         verbose=1,
         timestamp=None,
         cache_validation_callback=None,
+        coerce_mlayout=False,
     ):
         Logger.__init__(self)
         self.mmap_mode = mmap_mode
@@ -431,6 +438,7 @@ class MemorizedFunc(Logger):
         self.func_id = _build_func_identifier(func)
         self.ignore = ignore if ignore is not None else []
         self._verbose = verbose
+        self.coerce_mlayout = coerce_mlayout
 
         # retrieve store object from backend type and location.
         self.store_backend = _store_backend_factory(
@@ -658,6 +666,7 @@ class MemorizedFunc(Logger):
         return hashing.hash(
             filter_args(self.func, self.ignore, args, kwargs),
             coerce_mmap=self.mmap_mode is not None,
+            coerce_mlayout=self.coerce_mlayout,
         )
 
     def _hash_func(self):
@@ -1004,6 +1013,12 @@ class Memory(Logger):
     backend_options: dict, optional
         Contains a dictionary of named parameters used to configure
         the store backend.
+
+    coerce_mlayout: boolean
+        Make no difference between arrays with different memory layouts
+        (same content, but different strides). For instance, the inputs
+        np.ones((1, 2), order='C') and np.ones((1, 2), order='F') will share
+        the same cache entry.
     """
 
     # ------------------------------------------------------------------------
@@ -1018,6 +1033,7 @@ class Memory(Logger):
         compress=False,
         verbose=1,
         backend_options=None,
+        coerce_mlayout=False,
     ):
         Logger.__init__(self)
         self._verbose = verbose
@@ -1025,6 +1041,7 @@ class Memory(Logger):
         self.timestamp = time.time()
         self.backend = backend
         self.compress = compress
+        self.coerce_mlayout = coerce_mlayout
         if backend_options is None:
             backend_options = {}
         self.backend_options = backend_options
@@ -1052,6 +1069,7 @@ class Memory(Logger):
         verbose=None,
         mmap_mode=False,
         cache_validation_callback=None,
+        coerce_mlayout=None,
     ):
         """Decorates the given function func to only compute its return
         value for input arguments not cached on disk.
@@ -1113,6 +1131,8 @@ class Memory(Logger):
             verbose = self._verbose
         if mmap_mode is False:
             mmap_mode = self.mmap_mode
+        if coerce_mlayout is None:
+            coerce_mlayout = self.coerce_mlayout
         if isinstance(func, MemorizedFunc):
             func = func.func
         cls = AsyncMemorizedFunc if inspect.iscoroutinefunction(func) else MemorizedFunc
@@ -1144,6 +1164,7 @@ class Memory(Logger):
             verbose=verbose,
             timestamp=self.timestamp,
             cache_validation_callback=cache_validation_callback,
+            coerce_mlayout=coerce_mlayout,
         )
 
     def clear(self, warn=True):

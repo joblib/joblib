@@ -170,13 +170,19 @@ def test_numpy_datetime_array(dtype):
 
 
 @with_numpy
-def test_hash_numpy_noncontiguous():
-    a = np.asarray(np.arange(6000).reshape((1000, 2, 3)), order="F")[:, :1, :]
-    b = np.ascontiguousarray(a)
-    assert hash(a) == hash(b)
+@parametrize("coerce_mlayout", [True, False])
+def test_hash_numpy_noncontiguous(coerce_mlayout):
+    a = np.asarray(np.arange(30).reshape((5, 2, 3)), order="F")[:, :1, :]
 
-    c = np.asfortranarray(a)
-    assert hash(a) == hash(c)
+    for b in [
+        np.ascontiguousarray(a),
+        np.asfortranarray(a),
+        a.copy(),
+    ]:
+        assert (
+            hash(a, coerce_mlayout=coerce_mlayout)
+            == hash(b, coerce_mlayout=coerce_mlayout)
+        ) == coerce_mlayout
 
 
 @with_numpy

@@ -183,7 +183,7 @@ class Hasher(Pickler):
 class NumpyHasher(Hasher):
     """Special case the hasher for when numpy is loaded."""
 
-    def __init__(self, hash_name="md5", coerce_mmap=False):
+    def __init__(self, hash_name="md5", coerce_mmap=False, coerce_mlayout=False):
         """
         Parameters
         ----------
@@ -192,8 +192,12 @@ class NumpyHasher(Hasher):
         coerce_mmap: boolean
             Make no difference between np.memmap and np.ndarray
             objects.
+        coerce_mlayout: boolean
+            Make no difference between arrays with different memory layouts
+            (same content, but different strides).
         """
         self.coerce_mmap = coerce_mmap
+        self.coerce_mlayout = coerce_mlayout
         Hasher.__init__(self, hash_name=hash_name)
         # delayed import of numpy, to avoid tight coupling
         import numpy as np
@@ -225,6 +229,9 @@ class NumpyHasher(Hasher):
             # 0d arrays need to be flattened because viewing them as bytes
             # raises a ValueError exception.
             data = obj if obj.ndim else obj.flatten()
+            # Avoid copy on f contiguous arrays
+            if not self.coerce_mlayout and data.flags.f_contiguous:
+                data = data.T
             # memoryview is not supported for some dtypes, e.g. datetime64, see
             # https://github.com/numpy/numpy/issues/4983. The
             # workaround is to view the array as bytes before
@@ -236,7 +243,10 @@ class NumpyHasher(Hasher):
             # We also return the dtype and the shape, to distinguish
             # different views on the same data with different dtypes.
             # The object will be pickled by the pickler hashed at the end.
-            obj = _MyHash(klass, obj.dtype, obj.shape)
+            if self.coerce_mlayout:
+                obj = _MyHash(klass, obj.dtype, obj.shape)
+            else:
+                obj = _MyHash(klass, obj.dtype, obj.shape, obj.strides)
         elif isinstance(obj, self.np.dtype):
             # numpy.dtype consistent hashing is tricky to get right. This comes
             # from the fact that atomic np.dtype objects are interned:
@@ -257,7 +267,7 @@ class NumpyHasher(Hasher):
         Hasher.save(self, obj)
 
 
-def hash(obj, hash_name="md5", coerce_mmap=False):
+def hash(obj, hash_name="md5", coerce_mmap=False, coerce_mlayout=False):
     """Quick calculation of a hash to identify uniquely Python objects
     containing numpy arrays.
 
@@ -268,6 +278,9 @@ def hash(obj, hash_name="md5", coerce_mmap=False):
         faster.
     coerce_mmap: boolean
         Make no difference between np.memmap and np.ndarray
+    coerce_mlayout: boolean
+        Make no difference between arrays with different memory layouts
+        (same content, but different strides).
     """
     valid_hash_names = ("md5", "sha1")
     if hash_name not in valid_hash_names:
@@ -277,7 +290,11 @@ def hash(obj, hash_name="md5", coerce_mmap=False):
             )
         )
     if "numpy" in sys.modules:
-        hasher = NumpyHasher(hash_name=hash_name, coerce_mmap=coerce_mmap)
+        hasher = NumpyHasher(
+            hash_name=hash_name,
+            coerce_mmap=coerce_mmap,
+            coerce_mlayout=coerce_mlayout,
+        )
     else:
         hasher = Hasher(hash_name=hash_name)
     return hasher.hash(obj)
