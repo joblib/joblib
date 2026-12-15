@@ -1,6 +1,9 @@
+import inspect
 import os
+import pickle
 from uuid import uuid4
 
+import joblib
 from joblib._parallel_backends import (
     LokyBackend,
     MultiprocessingBackend,
@@ -158,3 +161,19 @@ def test_parallel_config_n_jobs_none(context):
             # n_jobs=None resets n_jobs to backend's default
             with Parallel() as p:
                 assert p.n_jobs == 1
+
+
+@parametrize("name", ["parallel_config", "parallel_backend"])
+def test_config_import_compatibility(name):
+    from joblib import _parallel_config, parallel
+
+    context = getattr(joblib, name)
+    assert context is getattr(parallel, name)
+    assert context is getattr(_parallel_config, name)
+    assert inspect.getsource(context).startswith(f"class {name}")
+    assert pickle.loads(f"cjoblib.parallel\n{name}\n.".encode()) is context
+    assert pickle.loads(pickle.dumps(context)) is context
+    with context("threading", n_jobs=2):
+        p = Parallel()
+        assert isinstance(p._backend, ThreadingBackend)
+        assert p.n_jobs == 2
