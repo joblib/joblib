@@ -1,6 +1,9 @@
+import inspect
 import os
+import pickle
 from uuid import uuid4
 
+import joblib
 from joblib._parallel_backends import (
     LokyBackend,
     MultiprocessingBackend,
@@ -17,7 +20,7 @@ from joblib.parallel import (
 )
 from joblib.test.common import np, with_multiprocessing, with_numpy
 from joblib.test.test_parallel import check_memmap
-from joblib.testing import parametrize, raises
+from joblib.testing import parametrize, raises, warns
 
 
 @parametrize("context", [parallel_config, parallel_backend])
@@ -158,3 +161,43 @@ def test_parallel_config_n_jobs_none(context):
             # n_jobs=None resets n_jobs to backend's default
             with Parallel() as p:
                 assert p.n_jobs == 1
+
+
+@parametrize("name", ["parallel_config", "parallel_backend"])
+def test_config_import_compatibility(name):
+    from joblib import _parallel_config, parallel
+
+    context = getattr(joblib, name)
+    assert context is getattr(parallel, name)
+    assert context is getattr(_parallel_config, name)
+    assert inspect.getsource(context).startswith(f"class {name}")
+    assert pickle.loads(f"cjoblib.parallel\n{name}\n.".encode()) is context
+    assert pickle.loads(pickle.dumps(context)) is context
+    with context("threading", n_jobs=2):
+        p = Parallel()
+        assert isinstance(p._backend, ThreadingBackend)
+        assert p.n_jobs == 2
+
+
+@parametrize("context", [parallel_config, parallel_backend])
+def test_config_missing_backend_fallback(context, monkeypatch):
+    from joblib import parallel
+
+    monkeypatch.delitem(BACKENDS, "loky", raising=False)
+    monkeypatch.setattr(parallel, "DEFAULT_BACKEND", "threading")
+    try:
+        with warns(UserWarning, match="falling back to threading"):
+            with context("loky", n_jobs=2):
+                assert isinstance(Parallel()._backend, ThreadingBackend)
+                assert Parallel().n_jobs == 2
+    finally:
+        BACKENDS.pop("loky", None)
+
+
+@parametrize("context", [parallel_config, parallel_backend])
+def test_config_unknown_backend_preserves_context(context):
+    with parallel_config("threading", n_jobs=2):
+        with raises(ValueError, match="Invalid backend"):
+            context("not-a-registered-backend")
+        assert isinstance(Parallel()._backend, ThreadingBackend)
+        assert Parallel().n_jobs == 2
