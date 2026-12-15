@@ -20,7 +20,7 @@ from joblib.parallel import (
 )
 from joblib.test.common import np, with_multiprocessing, with_numpy
 from joblib.test.test_parallel import check_memmap
-from joblib.testing import parametrize, raises
+from joblib.testing import parametrize, raises, warns
 
 
 @parametrize("context", [parallel_config, parallel_backend])
@@ -177,3 +177,27 @@ def test_config_import_compatibility(name):
         p = Parallel()
         assert isinstance(p._backend, ThreadingBackend)
         assert p.n_jobs == 2
+
+
+@parametrize("context", [parallel_config, parallel_backend])
+def test_config_missing_backend_fallback(context, monkeypatch):
+    from joblib import parallel
+
+    monkeypatch.delitem(BACKENDS, "loky", raising=False)
+    monkeypatch.setattr(parallel, "DEFAULT_BACKEND", "threading")
+    try:
+        with warns(UserWarning, match="falling back to threading"):
+            with context("loky", n_jobs=2):
+                assert isinstance(Parallel()._backend, ThreadingBackend)
+                assert Parallel().n_jobs == 2
+    finally:
+        BACKENDS.pop("loky", None)
+
+
+@parametrize("context", [parallel_config, parallel_backend])
+def test_config_unknown_backend_preserves_context(context):
+    with parallel_config("threading", n_jobs=2):
+        with raises(ValueError, match="Invalid backend"):
+            context("not-a-registered-backend")
+        assert isinstance(Parallel()._backend, ThreadingBackend)
+        assert Parallel().n_jobs == 2
