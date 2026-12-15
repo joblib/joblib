@@ -176,7 +176,7 @@ return value is loaded from the disk using memmapping::
 
     >>> del res
 
-Memory Layout
+Memory layout
 ~~~~~~~~~~~~~
 
 By default, hashing is memory-layout aware. For instance, an array stored in C order has
@@ -186,6 +186,8 @@ hashes::
 
     >>> a = np.arange(12)[::2]
     >>> b = 2 * np.arange(6)
+    >>> a.strides, b.strides
+    ((16,), (8,))
     >>> sum = memory.cache(np.sum, verbose=1)
     >>> sum(a)
     ________________________________________________________________________________
