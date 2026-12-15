@@ -11,7 +11,7 @@ In Development
    This version also changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
-- Add the option ``Memory(..., coerce_mlayout=True)`` for hashing Numpy arrays independantly
+- Add the option ``Memory(..., coerce_mlayout=True)`` for hashing Numpy arrays independently
   of their memory layout (i.e. their strides). With this option, ``np.ones((1, 2), order='C')``
   and ``np.ones((1, 2), order='F')`` share the same hash.
   https://github.com/joblib/joblib/pull/1954
