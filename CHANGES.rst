@@ -12,6 +12,7 @@ In Development
   the start of the stream: the file now rewinds to the start, instead of
   returning no data on the next short read and reporting a wrong position on
   the next relative seek.
+  https://github.com/joblib/joblib/pull/1981
 
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
