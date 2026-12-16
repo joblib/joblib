@@ -524,8 +524,11 @@ class BinaryZlibFile(io.BufferedIOBase):
                 raise ValueError("Invalid value for whence: %s" % (whence,))
 
             # Make it so that offset is the number of bytes to skip forward.
+            # A position before the start of the stream rewinds to the start,
+            # as in the standard library's compressed file objects.
             if offset < self._pos:
                 self._rewind()
+                offset = max(offset, 0)
             else:
                 offset -= self._pos
 
