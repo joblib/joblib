@@ -224,21 +224,40 @@ class NumpyHasher(Hasher):
             else:
                 klass = obj.__class__
 
-            # Compute a hash of the object
-            # The update function of the hash requires a c_contiguous buffer.
             # 0d arrays need to be flattened because viewing them as bytes
             # raises a ValueError exception.
             data = obj if obj.ndim else obj.flatten()
-            # Avoid copy on f contiguous arrays
-            if not self.coerce_mlayout and data.flags.f_contiguous:
-                data = data.T
+
+            # When coerce_mlayout is False we can reoder axes to try to make
+            # data C contiguous
+            if not self.coerce_mlayout:
+                # First makes strides positive
+                data = data[
+                    tuple(slice(None, None, -1 if s < 0 else 1) for s in data.strides)
+                ]
+                # Then reorder axes by decreasing strides
+                order = sorted(
+                    range(data.ndim), key=lambda i: data.strides[i], reverse=True
+                )
+                data = data.transpose(order)
+
             # memoryview is not supported for some dtypes, e.g. datetime64, see
             # https://github.com/numpy/numpy/issues/4983. The
             # workaround is to view the array as bytes before
             # taking the memoryview.
-            self._hash.update(
-                memoryview(self.np.ascontiguousarray(data).view(self.np.uint8))
-            )
+            if data.flags.c_contiguous:
+                self._hash.update(memoryview(data.view(self.np.uint8)))
+            else:
+                # If data is not C contiguous we hash it chunk by chunk
+                with self.np.nditer(
+                    data,
+                    flags=["external_loop", "buffered", "zerosize_ok"],
+                    op_flags=[["readonly", "contig"]],
+                    order="C",
+                    buffersize=max(1, (1 << 20) // data.itemsize),  # ~1MB chunks
+                ) as it:
+                    for chunk in it:
+                        self._hash.update(memoryview(chunk.view(self.np.uint8)))
 
             # We also return the dtype and the shape, to distinguish
             # different views on the same data with different dtypes.
