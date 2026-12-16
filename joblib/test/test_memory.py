@@ -488,6 +488,7 @@ def _curry_pair(a, b):
     return (a, b)
 
 
+@pytest.mark.thread_unsafe  # Uses globals (_CURRY_CALLS)!
 def test_memory_curried_and_unhashable_named_callable(tmpdir):
     """Caching curried (e.g. cytoolz.curry) and unhashable named callables."""
 
