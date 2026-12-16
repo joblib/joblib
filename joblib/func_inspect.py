@@ -21,6 +21,29 @@ full_argspec_fields = (
 full_argspec_type = collections.namedtuple("FullArgSpec", full_argspec_fields)
 
 
+def _is_partial_like(func):
+    return (
+        not inspect.isfunction(func)
+        and not inspect.ismethod(func)
+        and callable(getattr(func, "func", None))
+        and isinstance(getattr(func, "args", None), tuple)
+        and isinstance(getattr(func, "keywords", None), dict)
+    )
+
+
+def _unwrap_partial(func):
+    """Unwrap nested partial/curry objects, collecting bound args and kwargs."""
+    bound_args = ()
+    bound_kwargs = {}
+    seen = set()
+    while _is_partial_like(func) and id(func) not in seen:
+        seen.add(id(func))
+        bound_args = func.args + bound_args
+        bound_kwargs = {**func.keywords, **bound_kwargs}
+        func = func.func
+    return func, bound_args, bound_kwargs
+
+
 def get_func_code(func):
     """Attempts to retrieve a reliable function code hash.
 
@@ -39,9 +62,13 @@ def get_func_code(func):
     more robust.
     """
     source_file = None
-    # Ignore wrappers.
-    while hasattr(func, "__wrapped__"):
-        func = func.__wrapped__
+    # Ignore wrappers and partial/curried callables.
+    seen = set()
+    while id(func) not in seen and (
+        hasattr(func, "__wrapped__") or _is_partial_like(func)
+    ):
+        seen.add(id(func))
+        func = func.__wrapped__ if hasattr(func, "__wrapped__") else func.func
     try:
         source_file = inspect.getsourcefile(func)
         code, first_line = inspect.getsourcelines(func)

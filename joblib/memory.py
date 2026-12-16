@@ -30,6 +30,8 @@ from ._store_backends import (
     StoreBackendBase,
 )
 from .func_inspect import (
+    _is_partial_like,
+    _unwrap_partial,
     filter_args,
     format_call,
     format_signature,
@@ -653,10 +655,19 @@ class MemorizedFunc(Logger):
     # Private interface
     # ------------------------------------------------------------------------
 
+    def _filter_call_args(self, args, kwargs):
+        if _is_partial_like(self.func):
+            unwrapped, bound_args, bound_kwargs = _unwrap_partial(self.func)
+            if inspect.ismethod(unwrapped):
+                bound_args = (unwrapped.__self__,) + bound_args
+            args = bound_args + args
+            kwargs = {**bound_kwargs, **kwargs}
+        return filter_args(self.func, self.ignore, args, kwargs)
+
     def _get_args_id(self, *args, **kwargs):
         """Return the input parameter hash of a result."""
         return hashing.hash(
-            filter_args(self.func, self.ignore, args, kwargs),
+            self._filter_call_args(args, kwargs),
             coerce_mmap=self.mmap_mode is not None,
         )
 
@@ -682,9 +693,8 @@ class MemorizedFunc(Logger):
         if is_named_callable:
             # Don't do this for lambda functions or strange callable
             # objects, as it ends up being too fragile
-            func_hash = self._hash_func()
             try:
-                _FUNCTION_HASHES[self.func] = func_hash
+                _FUNCTION_HASHES[self.func] = self._hash_func()
             except TypeError:
                 # Some callable are not hashable
                 pass
@@ -869,7 +879,7 @@ class MemorizedFunc(Logger):
             Max execution time for this function before issuing a warning.
         """
         start_time = time.time()
-        argument_dict = filter_args(self.func, self.ignore, args, kwargs)
+        argument_dict = self._filter_call_args(args, kwargs)
 
         input_repr = dict((k, repr(v)) for k, v in argument_dict.items())
         # This can fail due to race-conditions with multiple
