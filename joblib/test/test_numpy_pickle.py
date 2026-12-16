@@ -33,6 +33,7 @@ from joblib.compressor import (
     _COMPRESSORS,
     _LZ4_PREFIX,
     LZ4_NOT_INSTALLED_ERROR,
+    BinaryGzipFile,
     BinaryZlibFile,
     CompressorWrapper,
 )
@@ -1018,6 +1019,28 @@ def test_binary_zlibfile(tmpdir, data, compress_level):
     fz = BinaryZlibFile(filename, "rb")
     assert fz.read() == data
     fz.close()
+
+
+@parametrize("compressor_class", [BinaryZlibFile, BinaryGzipFile])
+def test_binary_zlibfile_seek_before_start(compressor_class):
+    # A seek to a position before the start of the stream rewinds to the
+    # start. It used to leave a negative buffer offset behind, so that a
+    # following short read returned no data and a relative seek reported the
+    # wrong position.
+    data = b"abcdefg"
+    buffer = io.BytesIO()
+    with compressor_class(buffer, "wb") as fz:
+        fz.write(data)
+
+    for whence, offset in [(io.SEEK_SET, -10), (io.SEEK_CUR, -10), (io.SEEK_END, -20)]:
+        buffer.seek(0)
+        with compressor_class(buffer, "rb") as fz:
+            fz.read(3)
+            assert fz.seek(offset, whence) == 0
+            assert fz.tell() == 0
+            assert fz.read(3) == b"abc"
+            assert fz.seek(2, io.SEEK_CUR) == 5
+            assert fz.read() == b"fg"
 
 
 @parametrize("bad_value", [-1, 10, 15, "a", (), {}])
