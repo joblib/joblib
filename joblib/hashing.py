@@ -249,15 +249,14 @@ class NumpyHasher(Hasher):
                 self._hash.update(memoryview(data.view(self.np.uint8)))
             else:
                 # If data is not C contiguous we hash it chunk by chunk
-                with self.np.nditer(
+                for chunk in self.np.nditer(
                     data,
                     flags=["external_loop", "buffered", "zerosize_ok"],
                     op_flags=[["readonly", "contig"]],
                     order="C",
                     buffersize=max(1, (1 << 20) // data.itemsize),  # ~1MB chunks
-                ) as it:
-                    for chunk in it:
-                        self._hash.update(memoryview(chunk.view(self.np.uint8)))
+                ):
+                    self._hash.update(memoryview(chunk.view(self.np.uint8)))
 
             # We also return the dtype and the shape, to distinguish
             # different views on the same data with different dtypes.
