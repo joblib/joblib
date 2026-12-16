@@ -1109,7 +1109,8 @@ def test_dump_and_load_accept_os_pathlike(tmpdir):
 @parametrize("strided", [False, True])
 def test_array_chunk_buffer_write(strided):
     # datetime64 cannot export its native buffer format to memoryview.
-    array = np.asfortranarray(np.arange(8).reshape(2, 4)).view("datetime64[D]")
+    array = np.arange(8, dtype=np.int64).reshape(2, 4)
+    array = np.asfortranarray(array).view("datetime64[D]")
     if strided:
         # As in #352 and #353, nditer can yield a non-contiguous chunk.
         array = array[1:]
