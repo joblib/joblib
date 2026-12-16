@@ -1106,6 +1106,51 @@ def test_dump_and_load_accept_os_pathlike(tmpdir):
 
 
 @with_numpy
+@parametrize("strided", [False, True])
+def test_array_chunk_buffer_write(strided):
+    # datetime64 cannot export its native buffer format to memoryview.
+    array = np.arange(8, dtype=np.int64).reshape(2, 4)
+    array = np.asfortranarray(array).view("datetime64[D]")
+    if strided:
+        # As in #352 and #353, nditer can yield a non-contiguous chunk.
+        array = array[1:]
+
+    stream = io.BytesIO()
+    write = stream.write
+    writes = []
+
+    def record_write(data):
+        writes.append(data)
+        return write(data)
+
+    stream.write = record_write
+    pickler = numpy_pickle.NumpyPickler(stream)
+    wrapper = pickler._create_array_wrapper(array)
+    wrapper.write_array(array, pickler)
+
+    payload = writes[-1]
+    assert bytes(payload) == array.tobytes(order=wrapper.order)
+    if strided:
+        assert isinstance(payload, bytes)
+    else:
+        assert np.shares_memory(payload, array)
+
+
+@with_numpy
+def test_array_chunk_custom_writer():
+    class BytesWriter(io.BytesIO):
+        def write(self, data):
+            assert isinstance(data, bytes)
+            return super().write(data)
+
+    array = np.arange(10)
+    stream = BytesWriter()
+    pickler = numpy_pickle.NumpyPickler(stream)
+    pickler._create_array_wrapper(array).write_array(array, pickler)
+    assert stream.getvalue().endswith(array.tobytes())
+
+
+@with_numpy
 def test_non_contiguous_array_pickling(tmpdir):
     filename = tmpdir.join("test.pkl").strpath
 

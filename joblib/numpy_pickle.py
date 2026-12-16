@@ -148,13 +148,25 @@ class NumpyArrayWrapper(object):
                     padding = b"\xff" * padding_length
                     pickler.file_handle.write(padding)
 
+            # Custom file-like objects may require bytes or retain the buffer.
+            accepts_buffer = type(pickler.file_handle) in (
+                io.BufferedWriter,
+                io.BufferedRandom,
+                io.FileIO,
+                io.BytesIO,
+            )
             for chunk in pickler.np.nditer(
                 array,
                 flags=["external_loop", "buffered", "zerosize_ok"],
                 buffersize=buffersize,
                 order=self.order,
             ):
-                pickler.file_handle.write(chunk.tobytes("C"))
+                # Even buffered nditer can yield strided chunks (#352, #353).
+                if accepts_buffer and chunk.flags.c_contiguous:
+                    # A byte view also works for dtypes such as datetime64.
+                    pickler.file_handle.write(chunk.view("uint8").data)
+                else:
+                    pickler.file_handle.write(chunk.tobytes("C"))
 
     def read_array(self, unpickler, ensure_native_byte_order):
         """Read array from unpickler file handle.
