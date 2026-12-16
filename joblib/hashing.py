@@ -228,7 +228,7 @@ class NumpyHasher(Hasher):
             # raises a ValueError exception.
             data = obj if obj.ndim else obj.flatten()
 
-            # When coerce_mlayout is False we can reoder axes to try to make
+            # When coerce_mlayout is False we can reorder axes to try to make
             # data C contiguous
             if not self.coerce_mlayout:
                 # First makes strides positive
