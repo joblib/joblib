@@ -35,11 +35,9 @@ from .numpy_pickle_compat import (
     readPython2Error,
 )
 from .numpy_pickle_utils import (
-    BUFFER_SIZE,
     Pickler,
     Unpickler,
     _ensure_native_byte_order,
-    _read_bytes,
     _reconstruct,
     _validate_fileobject_and_memmap,
     _write_fileobject,
@@ -61,6 +59,31 @@ register_compressor("lz4", LZ4CompressorWrapper())
 # dtypes' alignments. For reference, see:
 # https://numpy.org/devdocs/dev/alignment.html
 NUMPY_ARRAY_ALIGNMENT_BYTES = 16
+
+
+def _read_bytes(f, data, chunk_size=1 << 20):
+    """Fill a byte buffer `data` by reading file `f`"""
+    view = memoryview(data)
+    pos, size = 0, len(view)
+
+    # Try to use readinto if available to avoid extra copy
+    readinto = getattr(f, "readinto", None)
+
+    while pos < size:
+        target = view[pos : pos + chunk_size]
+        if readinto is not None:
+            n = readinto(target)
+        else:
+            chunk = f.read(len(target))
+            n = len(chunk)
+            if n:
+                target[:n] = chunk
+
+        if n == 0:
+            raise ValueError(
+                f"EOF: reading array data, expected {size} bytes, got {pos}"
+            )
+        pos += n
 
 
 class NumpyArrayWrapper(object):
@@ -219,22 +242,8 @@ class NumpyArrayWrapper(object):
                 if padding_length != 0:
                     unpickler.file_handle.read(padding_length)
 
-            # This is not a real file. We have to read it the
-            # memory-intensive way.
-            # crc32 module fails on reads greater than 2 ** 32 bytes,
-            # breaking large reads from gzip streams. Chunk reads to
-            # BUFFER_SIZE bytes to avoid issue and reduce memory overhead
-            # of the read.
-            # TODO: improve the reading
-
             array = unpickler.np.empty(nbytes, dtype=unpickler.np.uint8)
-            for i in range(0, nbytes, BUFFER_SIZE):
-                read_size = min(BUFFER_SIZE, nbytes - i)
-                data = _read_bytes(unpickler.file_handle, read_size, "array data")
-                array[i : i + read_size] = unpickler.np.frombuffer(
-                    data, dtype=unpickler.np.uint8, count=read_size
-                )
-                del data
+            _read_bytes(unpickler.file_handle, array)
 
             if getattr(self, "order", None) == "F":
                 # For pickles generated with joblib < 1.7
