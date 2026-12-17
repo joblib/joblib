@@ -148,8 +148,6 @@ class NumpyArrayWrapper(object):
         This function is an adaptation of the numpy write_array function
         available in version 1.10.1 in numpy/lib/format.py.
         """
-        # Set buffer size to 16 MiB to hide the Python loop overhead.
-        buffersize = max(16 * 1024**2 // array.itemsize, 1)
         if array.dtype.hasobject:
             # TODO: do it without any NumpyArrayWrapper
             # We contain Python objects so we cannot write out the data
@@ -181,23 +179,17 @@ class NumpyArrayWrapper(object):
                 low, high = pickler.byte_bounds(array)
                 bytes = (ctypes.c_ubyte * (high - low)).from_address(low)
                 pickler.file_handle.write(bytes)
+            elif array.flags.c_contiguous:
+                pickler.file_handle.write(array.reshape(-1).view("uint8"))
             else:
-                # TODO: To optimize using the commented code
-                # for chunk in pickler.np.nditer(
-                #     array,
-                #     flags=["external_loop", "buffered", "zerosize_ok"],
-                #     op_flags=["readonly", "contig"],
-                #     order='C',
-                #     buffersize=max(1, (1 << 20) // array.itemsize),
-                # ):
-                #     pickler.file_handle.write(chunk.view("uint8"))
                 for chunk in pickler.np.nditer(
                     array,
                     flags=["external_loop", "buffered", "zerosize_ok"],
-                    buffersize=buffersize,
+                    op_flags=["readonly", "contig"],
                     order="C",
+                    buffersize=max(1, (1 << 20) // array.itemsize),
                 ):
-                    pickler.file_handle.write(chunk.tobytes("C"))
+                    pickler.file_handle.write(chunk.view("uint8"))
 
     def get_nbytes_offset(self, np):
         shape_int64 = [np.int64(x) for x in self.shape]
@@ -245,12 +237,7 @@ class NumpyArrayWrapper(object):
             array = unpickler.np.empty(nbytes, dtype=unpickler.np.uint8)
             _read_bytes(unpickler.file_handle, array)
 
-            if getattr(self, "order", None) == "F":
-                # For pickles generated with joblib < 1.7
-                array = array.view(self.dtype)
-                array = array.reshape(self.shape[::-1])
-                array = array.transpose()
-            elif hasattr(self, "strides"):
+            if hasattr(self, "strides"):
                 array = unpickler.np.ndarray(
                     shape=self.shape,
                     dtype=self.dtype,
@@ -258,6 +245,11 @@ class NumpyArrayWrapper(object):
                     offset=offset,
                     strides=self.strides,
                 )
+            if getattr(self, "order", "C") == "F":
+                # For pickles generated with joblib < 1.7
+                array = array.view(self.dtype)
+                array = array.reshape(self.shape[::-1])
+                array = array.transpose()
             else:
                 array = array.view(self.dtype)
                 array = array.reshape(self.shape)
@@ -303,7 +295,7 @@ class NumpyArrayWrapper(object):
                 unpickler.filename,
                 dtype=self.dtype,
                 shape=self.shape,
-                order=self.order,
+                order=getattr(self, "order", "C"),
                 mode=unpickler.mmap_mode,
                 offset=offset,
             )
@@ -352,7 +344,6 @@ class NumpyArrayWrapper(object):
                 "Memmaps cannot be coerced to a given byte order, "
                 "this code path is impossible."
             )
-            # TODO: handle new pickles
             array = self.read_mmap(unpickler)
         else:
             array = self.read_array(unpickler, ensure_native_byte_order)
@@ -415,11 +406,15 @@ class NumpyPickler(Pickler):
 
     def _create_array_wrapper(self, array):
         """Create and returns a numpy array wrapper from a numpy array."""
-        # If the array is dense in memory we copy memory and strides
+        # If the array is not C contiguous but is dense in memory,
+        # we copy memory and strides...
         # Otherwise we store the array in C contiguous order
-        # TODO: C contiguous arrays could use strides = None
         low, high = self.byte_bounds(array)
-        strides = array.strides if high - low <= array.nbytes else None
+        strides = (
+            array.strides
+            if not array.flags.c_contiguous and (high - low) <= array.nbytes
+            else None
+        )
         allow_mmap = not self.buffered and not array.dtype.hasobject
 
         kwargs = {}
