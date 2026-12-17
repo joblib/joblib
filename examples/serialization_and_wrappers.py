@@ -59,14 +59,17 @@ print(
 
 
 ###############################################################################
-# If you are on a UNIX system, it is possible to fallback to the old
-# ``multiprocessing`` backend, which can pickle interactively defined functions
-# with the default pickle module, which is faster for such large objects.
+# With the ``fork`` start method, workers inherit ``func_async`` from the parent.
+# This lets the ``multiprocessing`` backend use the standard ``pickle`` module
+# even for this interactively defined function. Skip this comparison with
+# ``spawn`` and ``forkserver``, which do not inherit the parent's definitions.
 #
 
 import multiprocessing as mp
+import os
 
-if mp.get_start_method() != "spawn":
+start_method = os.getenv("JOBLIB_START_METHOD", "").strip() or mp.get_start_method()
+if start_method == "fork":
 
     def func_async(i, *args):
         return 2 * i
