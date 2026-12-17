@@ -9,6 +9,7 @@ import io
 import os
 import pickle
 import warnings
+from mmap import mmap
 
 from .backports import make_memmap
 from .compressor import (
@@ -175,6 +176,14 @@ class NumpyArrayWrapper(object):
                 ):
                     pickler.file_handle.write(chunk.tobytes("C"))
 
+    def get_nbytes_offset(self, np):
+        shape_int64 = [np.int64(x) for x in self.shape]
+        nbytes = self.dtype.itemsize + sum(
+            (n - 1) * abs(s) for n, s in zip(shape_int64, self.strides)
+        )
+        offset = sum((n - 1) * -s for n, s in zip(shape_int64, self.strides) if s < 0)
+        return nbytes, offset
+
     def read_array(self, unpickler, ensure_native_byte_order):
         """Read array from unpickler file handle.
 
@@ -184,17 +193,12 @@ class NumpyArrayWrapper(object):
         if len(self.shape) == 0:
             nbytes = self.dtype.itemsize
         else:
-            # joblib issue #859: we cast the elements of self.shape to int64 to
-            # prevent a potential overflow when computing their product.
-            shape_int64 = [unpickler.np.int64(x) for x in self.shape]
             if hasattr(self, "strides"):
-                nbytes = self.dtype.itemsize + sum(
-                    (n - 1) * abs(s) for n, s in zip(shape_int64, self.strides)
-                )
-                offset = sum(
-                    (n - 1) * -s for n, s in zip(shape_int64, self.strides) if s < 0
-                )
+                nbytes, offset = self.get_nbytes_offset(unpickler.np)
             else:
+                # joblib issue #859: we cast the elements of self.shape to int64 to
+                # prevent a potential overflow when computing their product.
+                shape_int64 = [unpickler.np.int64(x) for x in self.shape]
                 nbytes = self.dtype.itemsize * unpickler.np.multiply.reduce(shape_int64)
         # Now read the actual data.
         if self.dtype.hasobject:
@@ -270,14 +274,31 @@ class NumpyArrayWrapper(object):
         if unpickler.mmap_mode == "w+":
             unpickler.mmap_mode = "r+"
 
-        marray = make_memmap(
-            unpickler.filename,
-            dtype=self.dtype,
-            shape=self.shape,
-            order=self.order,
-            mode=unpickler.mmap_mode,
-            offset=offset,
-        )
+        if hasattr(self, "strides"):
+            nbytes, off = self.get_nbytes_offset(unpickler.np)
+            marray = make_memmap(
+                unpickler.filename,
+                mode=unpickler.mmap_mode,
+                offset=offset,
+                shape=nbytes,
+            )
+            marray = unpickler.np.ndarray(
+                shape=self.shape,
+                dtype=self.dtype,
+                buffer=marray,
+                offset=off,
+                strides=self.strides,
+            )
+        else:
+            marray = make_memmap(
+                unpickler.filename,
+                dtype=self.dtype,
+                shape=self.shape,
+                order=self.order,
+                mode=unpickler.mmap_mode,
+                offset=offset,
+            )
+
         # update the offset so that it corresponds to the end of the read array
         unpickler.file_handle.seek(offset + marray.nbytes)
 
@@ -696,6 +717,23 @@ def _unpickle(fobj, ensure_native_byte_order, filename="", mmap_mode=None):
     return obj
 
 
+def _get_backing_memmap(a):
+    """Recursively look up the original np.memmap instance base if any."""
+    while True:
+        b = getattr(a, "base", None)
+        if b is None:
+            # TODO: check scipy sparse datastructure if scipy is installed
+            # a nor its descendants do not have a memmap base
+            return None
+
+        if isinstance(b, mmap):
+            # a is already a real memmap instance.
+            return a
+
+        # Recursive exploration of the base ancestry
+        a = b
+
+
 def load_temporary_memmap(filename, mmap_mode, unlink_on_gc_collect):
     from ._memmapping_reducer import JOBLIB_MMAPS, add_maybe_unlink_finalizer
 
@@ -717,9 +755,9 @@ def load_temporary_memmap(filename, mmap_mode, unlink_on_gc_collect):
                 mmap_mode=validated_mmap_mode,
             )
 
-    JOBLIB_MMAPS.add(obj.filename)
+    JOBLIB_MMAPS.add(filename)
     if unlink_on_gc_collect:
-        add_maybe_unlink_finalizer(obj)
+        add_maybe_unlink_finalizer(_get_backing_memmap(obj))
     return obj
 
 

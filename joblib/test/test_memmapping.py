@@ -44,7 +44,7 @@ def teardown_module():
 
 
 def check_memmap_and_send_back(array):
-    assert _get_backing_memmap(array) is not None
+    assert has_shareable_memory(array)
     return array
 
 
@@ -489,12 +489,16 @@ def test_parallel_isolated_temp_folders(backend):
     # for the loky backend that reuses its executor instance across calls.
     array = np.arange(int(1e2))
     [filename_1] = Parallel(n_jobs=2, backend=backend, max_nbytes=10)(
-        delayed(getattr)(array, "filename") for _ in range(1)
+        delayed(get_filename)(array) for _ in range(1)
     )
     [filename_2] = Parallel(n_jobs=2, backend=backend, max_nbytes=10)(
-        delayed(getattr)(array, "filename") for _ in range(1)
+        delayed(get_filename)(array) for _ in range(1)
     )
     assert os.path.dirname(filename_2) != os.path.dirname(filename_1)
+
+
+def get_filename(a):
+    return _get_backing_memmap(a).filename
 
 
 @with_numpy
@@ -504,8 +508,8 @@ def test_managed_backend_reuse_temp_folder(backend):
     # Test that calls to a managed parallel object reuse the same memmaps.
     array = np.arange(int(1e2))
     with Parallel(n_jobs=2, backend=backend, max_nbytes=10) as p:
-        [filename_1] = p(delayed(getattr)(array, "filename") for _ in range(1))
-        [filename_2] = p(delayed(getattr)(array, "filename") for _ in range(1))
+        [filename_1] = p(delayed(get_filename)(array) for _ in range(1))
+        [filename_2] = p(delayed(get_filename)(array) for _ in range(1))
     assert os.path.dirname(filename_2) == os.path.dirname(filename_1)
 
 
@@ -525,7 +529,7 @@ def test_memmapping_temp_folder_thread_safety():
     def concurrent_get_filename(array, temp_dirs):
         with Parallel(backend="loky", n_jobs=2, max_nbytes=10) as p:
             for i in range(10):
-                [filename] = p(delayed(getattr)(array, "filename") for _ in range(1))
+                [filename] = p(delayed(get_filename)(array) for _ in range(1))
                 temp_dirs.add(os.path.dirname(filename))
 
     t1 = threading.Thread(
@@ -558,6 +562,7 @@ def test_multithreaded_parallel_termination_resource_tracker_silent():
         import os
         import numpy as np
         from joblib import Parallel, delayed
+        from joblib._memmapping_reducer import _get_backing_memmap
         from joblib.externals.loky.backend import resource_tracker
         from concurrent.futures import ThreadPoolExecutor, wait
 
@@ -573,11 +578,15 @@ def test_multithreaded_parallel_termination_resource_tracker_silent():
             raise ValueError
 
 
+        def get_filename(a):
+            return _get_backing_memmap(a).filename
+
+
         def parallel_get_filename(array, temp_dirs):
             with Parallel(backend="loky", n_jobs=2, max_nbytes=10) as p:
                 for i in range(10):
                     [filename] = p(
-                        delayed(getattr)(array, "filename") for _ in range(1)
+                        delayed(get_filename)(array) for _ in range(1)
                     )
                     temp_dirs.add(os.path.dirname(filename))
 
@@ -697,7 +706,7 @@ def test_memmap_returned_as_regular_array(backend):
     [result] = Parallel(n_jobs=2, backend=backend, max_nbytes=100)(
         delayed(check_memmap_and_send_back)(data) for _ in range(1)
     )
-    assert _get_backing_memmap(result) is None
+    assert not has_shareable_memory(result)
 
 
 @with_numpy
