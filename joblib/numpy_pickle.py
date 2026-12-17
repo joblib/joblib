@@ -4,6 +4,7 @@
 # Copyright (c) 2009 Gael Varoquaux
 # License: BSD Style, 3 clauses.
 
+import ctypes
 import io
 import os
 import pickle
@@ -95,7 +96,7 @@ class NumpyArrayWrapper(object):
         self,
         subclass,
         shape,
-        order,
+        strides,
         dtype,
         allow_mmap=False,
         numpy_array_alignment_bytes=NUMPY_ARRAY_ALIGNMENT_BYTES,
@@ -103,7 +104,8 @@ class NumpyArrayWrapper(object):
         """Constructor. Store the useful information for later."""
         self.subclass = subclass
         self.shape = shape
-        self.order = order
+        if strides is not None:
+            self.strides = strides
         self.dtype = dtype
         self.allow_mmap = allow_mmap
         # We make numpy_array_alignment_bytes an instance attribute to allow us
@@ -125,18 +127,21 @@ class NumpyArrayWrapper(object):
         # Set buffer size to 16 MiB to hide the Python loop overhead.
         buffersize = max(16 * 1024**2 // array.itemsize, 1)
         if array.dtype.hasobject:
+            # TODO: do it without any NumpyArrayWrapper
             # We contain Python objects so we cannot write out the data
             # directly. Instead, we will pickle it out with version 5 of the
             # pickle protocol.
             pickle.dump(array, pickler.file_handle, protocol=5)
         else:
-            numpy_array_alignment_bytes = self.safe_get_numpy_array_alignment_bytes()
-            if numpy_array_alignment_bytes is not None:
+            # TODO: redundant info numpy_array_alignment_bytes + padding_length_byte
+            if self.numpy_array_alignment_bytes is not None:
                 current_pos = pickler.file_handle.tell()
                 pos_after_padding_byte = current_pos + 1
-                padding_length = numpy_array_alignment_bytes - (
-                    pos_after_padding_byte % numpy_array_alignment_bytes
+                padding_length = (
+                    pos_after_padding_byte % self.numpy_array_alignment_bytes
                 )
+                if padding_length:
+                    padding_length = self.numpy_array_alignment_bytes - padding_length
                 # A single byte is written that contains the padding length in
                 # bytes
                 padding_length_byte = int.to_bytes(
@@ -148,13 +153,27 @@ class NumpyArrayWrapper(object):
                     padding = b"\xff" * padding_length
                     pickler.file_handle.write(padding)
 
-            for chunk in pickler.np.nditer(
-                array,
-                flags=["external_loop", "buffered", "zerosize_ok"],
-                buffersize=buffersize,
-                order=self.order,
-            ):
-                pickler.file_handle.write(chunk.tobytes("C"))
+            if hasattr(self, "strides"):
+                low, high = pickler.byte_bounds(array)
+                bytes = (ctypes.c_ubyte * (high - low)).from_address(low)
+                pickler.file_handle.write(bytes)
+            else:
+                # TODO: To optimize using the commented code
+                # for chunk in pickler.np.nditer(
+                #     array,
+                #     flags=["external_loop", "buffered", "zerosize_ok"],
+                #     op_flags=["readonly", "contig"],
+                #     order='C',
+                #     buffersize=max(1, (1 << 20) // array.itemsize),
+                # ):
+                #     pickler.file_handle.write(chunk.view("uint8"))
+                for chunk in pickler.np.nditer(
+                    array,
+                    flags=["external_loop", "buffered", "zerosize_ok"],
+                    buffersize=buffersize,
+                    order="C",
+                ):
+                    pickler.file_handle.write(chunk.tobytes("C"))
 
     def read_array(self, unpickler, ensure_native_byte_order):
         """Read array from unpickler file handle.
@@ -163,12 +182,20 @@ class NumpyArrayWrapper(object):
         available in version 1.10.1 in numpy/lib/format.py.
         """
         if len(self.shape) == 0:
-            count = 1
+            nbytes = self.dtype.itemsize
         else:
             # joblib issue #859: we cast the elements of self.shape to int64 to
             # prevent a potential overflow when computing their product.
             shape_int64 = [unpickler.np.int64(x) for x in self.shape]
-            count = unpickler.np.multiply.reduce(shape_int64)
+            if hasattr(self, "strides"):
+                nbytes = self.dtype.itemsize + sum(
+                    (n - 1) * abs(s) for n, s in zip(shape_int64, self.strides)
+                )
+                offset = sum(
+                    (n - 1) * -s for n, s in zip(shape_int64, self.strides) if s < 0
+                )
+            else:
+                nbytes = self.dtype.itemsize * unpickler.np.multiply.reduce(shape_int64)
         # Now read the actual data.
         if self.dtype.hasobject:
             # The array contained Python objects, serialized as a nested
@@ -193,24 +220,33 @@ class NumpyArrayWrapper(object):
             # crc32 module fails on reads greater than 2 ** 32 bytes,
             # breaking large reads from gzip streams. Chunk reads to
             # BUFFER_SIZE bytes to avoid issue and reduce memory overhead
-            # of the read. In non-chunked case count < max_read_count, so
-            # only one read is performed.
-            max_read_count = BUFFER_SIZE // min(BUFFER_SIZE, self.dtype.itemsize)
+            # of the read.
+            # TODO: improve the reading
 
-            array = unpickler.np.empty(count, dtype=self.dtype)
-            for i in range(0, count, max_read_count):
-                read_count = min(max_read_count, count - i)
-                read_size = int(read_count * self.dtype.itemsize)
+            array = unpickler.np.empty(nbytes, dtype=unpickler.np.uint8)
+            for i in range(0, nbytes, BUFFER_SIZE):
+                read_size = min(BUFFER_SIZE, nbytes - i)
                 data = _read_bytes(unpickler.file_handle, read_size, "array data")
-                array[i : i + read_count] = unpickler.np.frombuffer(
-                    data, dtype=self.dtype, count=read_count
+                array[i : i + read_size] = unpickler.np.frombuffer(
+                    data, dtype=unpickler.np.uint8, count=read_size
                 )
                 del data
 
-            if self.order == "F":
+            if getattr(self, "order", None) == "F":
+                # For pickles generated with joblib < 1.7
+                array = array.view(self.dtype)
                 array = array.reshape(self.shape[::-1])
                 array = array.transpose()
+            elif hasattr(self, "strides"):
+                array = unpickler.np.ndarray(
+                    shape=self.shape,
+                    dtype=self.dtype,
+                    buffer=array,
+                    offset=offset,
+                    strides=self.strides,
+                )
             else:
+                array = array.view(self.dtype)
                 array = array.reshape(self.shape)
 
         if ensure_native_byte_order:
@@ -286,6 +322,7 @@ class NumpyArrayWrapper(object):
                 "Memmaps cannot be coerced to a given byte order, "
                 "this code path is impossible."
             )
+            # TODO: handle new pickles
             array = self.read_mmap(unpickler)
         else:
             array = self.read_array(unpickler, ensure_native_byte_order)
@@ -336,15 +373,23 @@ class NumpyPickler(Pickler):
         # delayed import of numpy, to avoid tight coupling
         try:
             import numpy as np
+
+            try:
+                from numpy.lib.array_utils import byte_bounds  # NumPy >= 2.0
+            except ImportError:
+                from numpy import byte_bounds  # NumPy < 2.0
+            self.byte_bounds = byte_bounds
         except ImportError:
             np = None
         self.np = np
 
     def _create_array_wrapper(self, array):
         """Create and returns a numpy array wrapper from a numpy array."""
-        order = (
-            "F" if (array.flags.f_contiguous and not array.flags.c_contiguous) else "C"
-        )
+        # If the array is dense in memory we copy memory and strides
+        # Otherwise we store the array in C contiguous order
+        # TODO: C contiguous arrays could use strides = None
+        low, high = self.byte_bounds(array)
+        strides = array.strides if high - low <= array.nbytes else None
         allow_mmap = not self.buffered and not array.dtype.hasobject
 
         kwargs = {}
@@ -356,7 +401,7 @@ class NumpyPickler(Pickler):
         wrapper = NumpyArrayWrapper(
             type(array),
             array.shape,
-            order,
+            strides,
             array.dtype,
             allow_mmap=allow_mmap,
             **kwargs,
