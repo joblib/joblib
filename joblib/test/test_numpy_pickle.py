@@ -1119,6 +1119,82 @@ def test_binary_zlibfile_trailing_data(file_cls, compress_func, trailing):
             fz.read()
 
 
+@parametrize(
+    "file_cls, compress_func, checksum_offset",
+    [
+        (BinaryZlibFile, zlib.compress, -1),
+        (BinaryGzipFile, gzip.compress, -6),
+    ],
+)
+def test_binary_zlibfile_corrupt_second_member_buffering_parity(
+    file_cls, compress_func, checksum_offset
+):
+    # A recognized second member with a corrupted checksum or payload must
+    # raise zlib.error regardless of read size or underlying chunking.
+    first_member = compress_func(b"member-one")
+    second_member = compress_func(b"member-two")
+    corrupt_checksum = bytearray(second_member)
+    corrupt_checksum[checksum_offset] ^= 0xFF
+    corrupt_data = first_member + bytes(corrupt_checksum)
+
+    class _FixedChunkBytesIO(io.BytesIO):
+        def __init__(self, buf, chunk_size):
+            super().__init__(buf)
+            self._chunk_size = chunk_size
+
+        def read(self, size=-1):
+            if size is None or size < 0 or size > self._chunk_size:
+                size = self._chunk_size
+            return super().read(size)
+
+    def _read_in_chunks(stream, read_size):
+        out = []
+        while True:
+            chunk = stream.read(read_size)
+            if not chunk:
+                break
+            out.append(chunk)
+        return b"".join(out)
+
+    # Control: valid two-member stream matches across whole, 2-byte, and
+    # small underlying chunk reads.
+    valid_data = first_member + second_member
+    for fp_factory in (
+        lambda b: io.BytesIO(b),
+        lambda b: _FixedChunkBytesIO(b, 2),
+        lambda b: _FixedChunkBytesIO(b, 1),
+    ):
+        with file_cls(fp_factory(valid_data), "rb") as fz:
+            assert fz.read() == b"member-onemember-two"
+        with file_cls(fp_factory(valid_data), "rb") as fz:
+            assert _read_in_chunks(fz, 2) == b"member-onemember-two"
+
+    # Corrupt second member raises zlib.error in every read/chunking mode.
+    for fp_factory in (
+        lambda b: io.BytesIO(b),
+        lambda b: _FixedChunkBytesIO(b, 2),
+        lambda b: _FixedChunkBytesIO(b, 1),
+    ):
+        with raises(zlib.error):
+            with file_cls(fp_factory(corrupt_data), "rb") as fz:
+                fz.read()
+        with raises(zlib.error):
+            with file_cls(fp_factory(corrupt_data), "rb") as fz:
+                _read_in_chunks(fz, 2)
+
+    # Ignorable trailing bytes return only member one in every read/chunking mode.
+    trailing_data = first_member + b"trailing garbage"
+    for fp_factory in (
+        lambda b: io.BytesIO(b),
+        lambda b: _FixedChunkBytesIO(b, 2),
+        lambda b: _FixedChunkBytesIO(b, 1),
+    ):
+        with file_cls(fp_factory(trailing_data), "rb") as fz:
+            assert fz.read() == b"member-one"
+        with file_cls(fp_factory(trailing_data), "rb") as fz:
+            assert _read_in_chunks(fz, 2) == b"member-one"
+
+
 @parametrize("compress", [True, "zlib", "gzip"])
 def test_load_concatenated_compressed_dumps(tmpdir, compress):
     # Non-regression test for #1161: loading from a file containing multiple
