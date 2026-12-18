@@ -10,6 +10,7 @@ import datetime
 import functools
 import gc
 import logging
+import operator
 import os
 import os.path
 import pickle
@@ -432,6 +433,120 @@ def test_memory_partial(tmpdir):
     function = functools.partial(func, 1)
 
     check_identity_lazy(function, accumulator, tmpdir.strpath)
+
+
+def test_memory_partial_distinct_bound_args(tmpdir):
+    """Different bound arguments on partial callables must not collide or clear."""
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    calls = []
+
+    def func(a, b, scale=1):
+        calls.append((a, b, scale))
+        return (a, b, scale)
+
+    p1 = memory.cache(functools.partial(func, [1, 2]))
+    p2 = memory.cache(functools.partial(func, [3, 4]))
+    p3 = memory.cache(functools.partial(func, [1, 2], scale=10))
+
+    assert p1({"k": "v"}) == ([1, 2], {"k": "v"}, 1)
+    assert p2({"k": "v"}) == ([3, 4], {"k": "v"}, 1)
+    assert p3({"k": "v"}) == ([1, 2], {"k": "v"}, 10)
+    assert p3({"k": "v"}, scale=20) == ([1, 2], {"k": "v"}, 20)
+    assert p1({"k": "v"}) == ([1, 2], {"k": "v"}, 1)
+    assert len(calls) == 4
+
+
+class _CurryLike:
+    __slots__ = ("func", "args", "keywords", "__name__")
+
+    def __init__(self, func, *args, **keywords):
+        self.func, self.args, self.keywords = func, args, keywords
+        self.__name__ = func.__name__
+
+    def __hash__(self):
+        import builtins
+
+        return builtins.hash((self.func, self.args, tuple(self.keywords.items())))
+
+    def __getstate__(self):
+        return (self.func, self.args, self.keywords)
+
+    def __setstate__(self, state):
+        self.__init__(state[0], *state[1], **state[2])
+
+    def __call__(self, *args, **keywords):
+        all_args, all_kw = self.args + args, {**self.keywords, **keywords}
+        if len(all_args) < 2:
+            return _CurryLike(self.func, *all_args, **all_kw)
+        return self.func(*all_args, **all_kw)
+
+
+_CURRY_CALLS = []
+
+
+def _curry_pair(a, b):
+    _CURRY_CALLS.append((a, b))
+    return (a, b)
+
+
+@pytest.mark.thread_unsafe  # Uses globals (_CURRY_CALLS)!
+def test_memory_curried_and_unhashable_named_callable(tmpdir):
+    """Caching curried (e.g. cytoolz.curry) and unhashable named callables."""
+
+    class UnhashableNamedCallable:
+        __hash__ = None
+        __name__ = "unhashable_adder"
+
+        def __call__(self, x):
+            _CURRY_CALLS.append(x)
+            return x + 10
+
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    curried = _CurryLike(_curry_pair)
+    a1, a2, b = [3, 4, 5], [6, 7, 8], {"hello": "world"}
+
+    _CURRY_CALLS.clear()
+    fn_a1, fn_a2 = memory.cache(curried(a1)), memory.cache(curried(a2))
+    assert fn_a1(b) == (a1, b) and fn_a1(b) == (a1, b)
+    assert fn_a2(b) == (a2, b) and fn_a2(b) == (a2, b)
+    assert fn_a1(b) == (a1, b)
+    assert len(_CURRY_CALLS) == 2
+
+    _CURRY_CALLS.clear()
+    memory.clear(warn=False)
+    cached_curried = memory.cache(curried)
+    fn1, fn2 = memory.cache(cached_curried(a1)), memory.cache(cached_curried(a2))
+    assert fn1(b) == (a1, b) and fn1(b) == (a1, b)
+    assert fn2(b) == (a2, b)
+    assert len(_CURRY_CALLS) == 2
+
+    _CURRY_CALLS.clear()
+    cached_unhashable = memory.cache(UnhashableNamedCallable())
+    assert cached_unhashable(5) == 15 and cached_unhashable(5) == 15
+    assert len(_CURRY_CALLS) == 1
+
+
+class _OffsetPartialA(functools.partial):
+    def __call__(self, *args, **kwargs):
+        return super().__call__(*args, **kwargs) + 3
+
+
+class _OffsetPartialB(functools.partial):
+    def __call__(self, *args, **kwargs):
+        return super().__call__(*args, **kwargs) + 20
+
+
+def test_memory_partial_subclass_with_custom_call(tmpdir):
+    """Partial subclasses that override __call__ must not share cache entries."""
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    a = _OffsetPartialA(operator.mul, 2)
+    b = _OffsetPartialB(operator.mul, 2)
+    assert (a(5), b(5)) == (13, 30)
+
+    for wrap in (lambda f: f, functools.partial):
+        cached_a, cached_b = memory.cache(wrap(a)), memory.cache(wrap(b))
+        assert (cached_a(5), cached_b(5)) == (13, 30)
+        assert (cached_a(5), cached_b(5)) == (13, 30)
 
 
 def test_memory_eval(tmpdir):
