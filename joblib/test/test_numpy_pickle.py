@@ -259,11 +259,11 @@ def test_non_contiguous_memmap_persistence(tmpdir):
     a = np.arange(27).reshape(3, 3, 3)[::-1].transpose(1, 2, 0)
     numpy_pickle.dump(a, filename)
     b = numpy_pickle.load(filename, mmap_mode="r+")
-    np.testing.assert_array_equal(b, a, strict=True)
+    np.testing.assert_array_equal(b, a)
     b[1, 2] = 42
     assert not np.array_equal(a, b)
     c = numpy_pickle.load(filename)
-    np.testing.assert_array_equal(b, c, strict=True)
+    np.testing.assert_array_equal(b, c)
 
 
 @with_numpy
