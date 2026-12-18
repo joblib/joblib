@@ -582,17 +582,7 @@ def test_joblib_pickle_across_python_versions():
 
 @with_numpy
 def test_joblib_pickle_across_python_versions_with_mmap():
-    expected_list = [
-        np.arange(5, dtype=np.dtype("<i8")),
-        np.arange(5, dtype=np.dtype("<f8")),
-        np.array([1, "abc", {"a": 1, "b": 2}], dtype="O"),
-        np.arange(256, dtype=np.uint8).tobytes(),
-        # np.matrix is a subclass of np.ndarray, here we want
-        # to verify this type of object is correctly unpickled
-        # among versions.
-        np.matrix([0, 1, 2], dtype=np.dtype("<i8")),
-        "C'est l'\xe9t\xe9 !",
-    ]
+    from joblib.test.data.create_numpy_pickle import to_pickle as expected_list
 
     test_data_dir = os.path.dirname(os.path.abspath(data.__file__))
 
