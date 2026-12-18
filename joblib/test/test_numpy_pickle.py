@@ -908,6 +908,23 @@ def test_load_compressed_across_buffer_boundary(compress):
         assert numpy_pickle.load(f) == ["weights", 42]
 
 
+@parametrize("peek_size", [1, 2])
+def test_detect_compressor_with_short_reads(peek_size):
+    class ShortReader(io.BytesIO):
+        def peek(self, size):
+            start = self.tell()
+            return self.getvalue()[start : start + min(size, peek_size)]
+
+        def read(self, size=-1):
+            return super().read(1 if size < 0 else min(size, 1))
+
+    header = b"version"
+    with ShortReader(header + gzip.compress(b"weights")) as f:
+        f.seek(len(header))
+        assert _detect_compressor(f) == "gzip"
+        assert f.tell() == len(header)
+
+
 @with_numpy
 def test_in_memory_persistence():
     objs = [np.random.random((10, 10)), "some data"]

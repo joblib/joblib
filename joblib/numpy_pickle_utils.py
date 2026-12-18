@@ -83,8 +83,16 @@ def _detect_compressor(fileobj):
             and fileobj.seekable()
         ):
             position = fileobj.tell()
+            read_bytes = bytearray()
             try:
-                first_bytes = fileobj.read(max_prefix_len)
+                while len(read_bytes) < max_prefix_len:
+                    chunk = fileobj.read(max_prefix_len - len(read_bytes))
+                    if not chunk:
+                        break
+                    read_bytes.extend(chunk)
+                # Keep the peeked bytes if the read did not recover more.
+                if len(read_bytes) > len(first_bytes):
+                    first_bytes = read_bytes
             finally:
                 fileobj.seek(position)
     else:
