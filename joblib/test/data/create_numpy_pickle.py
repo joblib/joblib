@@ -14,6 +14,23 @@ except ImportError:
 
 import joblib
 
+# We need to be specific about dtypes in particular endianness
+# because the pickles can be generated on one architecture and
+# the tests run on another one. See
+# https://github.com/joblib/joblib/issues/279.
+to_pickle = [
+    np.arange(5, dtype=np.dtype("<i8")),
+    np.arange(5, dtype=np.dtype("<f8")),
+    np.array([1, "abc", {"a": 1, "b": 2}], dtype="O"),
+    # check f-contiguous arrays
+    np.arange(4).reshape(2, 2, order="F"),
+    # all possible bytes as a byte string
+    np.arange(256, dtype=np.uint8).tobytes(),
+    np.matrix([0, 1, 2], dtype=np.dtype("<i8")),
+    # unicode string with non-ascii chars
+    "C'est l'\xe9t\xe9 !",
+]
+
 
 def get_joblib_version(joblib_version=joblib.__version__):
     """Normalize joblib version by removing suffix.
@@ -86,21 +103,5 @@ if __name__ == "__main__":
         choices=["zlib", "gzip", "bz2", "xz", "lzma", "lz4"],
         help="Set compression method.",
     )
-    # We need to be specific about dtypes in particular endianness
-    # because the pickles can be generated on one architecture and
-    # the tests run on another one. See
-    # https://github.com/joblib/joblib/issues/279.
-    to_pickle = [
-        np.arange(5, dtype=np.dtype("<i8")),
-        np.arange(5, dtype=np.dtype("<f8")),
-        np.array([1, "abc", {"a": 1, "b": 2}], dtype="O"),
-        # check f-contiguous arrays
-        np.arange(4).reshape(2, 2, order="F"),
-        # all possible bytes as a byte string
-        np.arange(256, dtype=np.uint8).tobytes(),
-        np.matrix([0, 1, 2], dtype=np.dtype("<i8")),
-        # unicode string with non-ascii chars
-        "C'est l'\xe9t\xe9 !",
-    ]
 
     write_test_pickle(to_pickle, parser.parse_args())
