@@ -302,6 +302,26 @@ def test_memory_sync_callable_instance_uses_sync_wrapper(tmp_path):
     assert cached.check_call_in_cache(1)
 
 
+async def _async_call(value):
+    return value + 100
+
+
+def test_memory_instance_shadowing_call_uses_sync_wrapper(tmp_path):
+    """An async __call__ set on an instance does not make it async:
+    calling the instance uses the sync __call__ defined on its class."""
+    func = _SyncCallable()
+    func.__call__ = _async_call
+
+    cached = Memory(location=tmp_path, verbose=0).cache(func)
+    assert isinstance(cached, MemorizedFunc)
+    assert not isinstance(cached, AsyncMemorizedFunc)
+
+    assert cached(1) == 2
+    assert cached(1) == 2
+    assert cached.func.calls == [1]
+    assert cached.check_call_in_cache(1)
+
+
 def test_memory_class_with_async_call_uses_sync_wrapper(tmp_path):
     """Caching a class stays sync: calling it builds an instance,
     even when its __call__ is async."""

@@ -66,7 +66,9 @@ def _is_coroutine_function(func):
         return True
     if isinstance(func, type):
         return False
-    return inspect.iscoroutinefunction(getattr(func, "__call__", None))
+    # Implicit invocation looks up __call__ on the type, so an instance
+    # attribute shadowing it must not affect the detection.
+    return inspect.iscoroutinefunction(getattr(type(func), "__call__", None))
 
 
 def extract_first_line(func_code):
