@@ -19,7 +19,7 @@ try:
         np.arange(5, dtype=np.dtype("<f8")),
         np.array([1, "abc", {"a": 1, "b": 2}], dtype="O"),
         # check f-contiguous arrays
-        np.arange(4).reshape(2, 2, order="F"),
+        np.arange(4, dtype=np.dtype("<i4")).reshape(2, 2, order="F"),
         # all possible bytes as a byte string
         np.arange(256, dtype=np.uint8).tobytes(),
         np.matrix([0, 1, 2], dtype=np.dtype("<i8")),
