@@ -10,6 +10,7 @@ import datetime
 import functools
 import gc
 import logging
+import operator
 import os
 import os.path
 import pickle
@@ -523,6 +524,29 @@ def test_memory_curried_and_unhashable_named_callable(tmpdir):
     cached_unhashable = memory.cache(UnhashableNamedCallable())
     assert cached_unhashable(5) == 15 and cached_unhashable(5) == 15
     assert len(_CURRY_CALLS) == 1
+
+
+class _OffsetPartialA(functools.partial):
+    def __call__(self, *args, **kwargs):
+        return super().__call__(*args, **kwargs) + 3
+
+
+class _OffsetPartialB(functools.partial):
+    def __call__(self, *args, **kwargs):
+        return super().__call__(*args, **kwargs) + 20
+
+
+def test_memory_partial_subclass_with_custom_call(tmpdir):
+    """Partial subclasses that override __call__ must not share cache entries."""
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    a = _OffsetPartialA(operator.mul, 2)
+    b = _OffsetPartialB(operator.mul, 2)
+    assert (a(5), b(5)) == (13, 30)
+
+    for wrap in (lambda f: f, functools.partial):
+        cached_a, cached_b = memory.cache(wrap(a)), memory.cache(wrap(b))
+        assert (cached_a(5), cached_b(5)) == (13, 30)
+        assert (cached_a(5), cached_b(5)) == (13, 30)
 
 
 def test_memory_eval(tmpdir):

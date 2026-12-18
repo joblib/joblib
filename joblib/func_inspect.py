@@ -7,6 +7,7 @@ My own variation on function-specific inspect-like features.
 # License: BSD Style, 3 clauses.
 
 import collections
+import functools
 import inspect
 import os
 import re
@@ -22,6 +23,13 @@ full_argspec_type = collections.namedtuple("FullArgSpec", full_argspec_fields)
 
 
 def _is_partial_like(func):
+    if (
+        isinstance(func, functools.partial)
+        and type(func).__call__ is not functools.partial.__call__
+    ):
+        # A partial subclass with its own __call__ may give the bound
+        # arguments another meaning: do not replace it by what it wraps.
+        return False
     return (
         not inspect.isfunction(func)
         and not inspect.ismethod(func)
