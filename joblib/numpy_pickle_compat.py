@@ -26,7 +26,6 @@ def asbytes(s):
 
 
 _MAX_LEN = len(hex_str(2**64))
-_CHUNK_SIZE = 64 * 1024
 
 
 def read_zfile(file_handle):
