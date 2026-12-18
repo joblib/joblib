@@ -191,6 +191,14 @@ def test_numpy_persistence(tmpdir, compress):
 
 
 @with_numpy
+def test_0d_array_persitence(tmpdir):
+    filename = tmpdir.join("test.pkl").strpath
+    a = np.array(42)
+    numpy_pickle.dump(a, filename)
+    np.testing.assert_array_equal(a, numpy_pickle.load(filename))
+
+
+@with_numpy
 def test_numpy_persistence_bufferred_array_compression(tmpdir):
     big_array = np.ones((_IO_BUFFER_SIZE + 100), dtype=np.uint8)
     filename = tmpdir.join("test.pkl").strpath
@@ -1086,6 +1094,31 @@ def test_pathlib(tmpdir):
     assert numpy_pickle.load(filename) == value
     numpy_pickle.dump(value, filename)
     assert numpy_pickle.load(Path(filename)) == value
+
+
+@with_numpy
+def test_fileobj_without_readinto(tmpdir):
+    filename = tmpdir.join("test.pkl").strpath
+    a = np.arange(8)
+    numpy_pickle.dump(a, filename)
+    with open(filename, "r+b") as f:
+        # mmap.mmap does not have readinto method
+        # check we can read numpy arrays without readinto
+        mm = mmap.mmap(f.fileno(), 0)
+        b = numpy_pickle.load(mm)
+        np.testing.assert_array_equal(a, b)
+
+
+@with_numpy
+def test_truncated_file_load(tmpdir):
+    filename = tmpdir.join("test.pkl").strpath
+    a = np.arange(128)
+    numpy_pickle.dump(a, filename)
+    with open(filename, "r+b") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.truncate(max(0, size - 256))
+    with raises(ValueError, match="EOF: reading array data"):
+        numpy_pickle.load(filename)
 
 
 def test_dump_and_load_accept_os_pathlike(tmpdir):
