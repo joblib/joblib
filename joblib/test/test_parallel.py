@@ -28,6 +28,7 @@ import pytest
 
 import joblib
 from joblib import _parallel_backends, dump, load, parallel
+from joblib._memmapping_reducer import _get_backing_memmap
 from joblib._multiprocessing_helpers import mp
 from joblib._parallel_backends import (
     _SetEnvInitializer,
@@ -1566,7 +1567,7 @@ def test_parallel_with_exhausted_iterator():
 
 
 def check_memmap(a):
-    if not isinstance(a, np.memmap):
+    if _get_backing_memmap(a) is None:
         raise TypeError("Expected np.memmap instance, got %r", type(a))
     return a.copy()  # return a regular array instead of a memmap
 

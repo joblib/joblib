@@ -206,57 +206,6 @@ def _write_fileobject(filename, compress=("zlib", 3)):
         return _buffered_write_file(file_instance)
 
 
-# Utility functions/variables from numpy required for writing arrays.
-# We need at least the functions introduced in version 1.9 of numpy. Here,
-# we use the ones from numpy 1.10.2.
-BUFFER_SIZE = 2**18  # size of buffer for reading npz files in bytes
-
-
-def _read_bytes(fp, size, error_template="ran out of data"):
-    """Read from file-like object until size bytes are read.
-
-    TODO python2_drop: is it still needed? The docstring mentions python 2.6
-    and it looks like this can be at least simplified ...
-
-    Raises ValueError if not EOF is encountered before size bytes are read.
-    Non-blocking objects only supported if they derive from io objects.
-
-    Required as e.g. ZipExtFile in python 2.6 can return less data than
-    requested.
-
-    This function was taken from numpy/lib/format.py in version 1.10.2.
-
-    Parameters
-    ----------
-    fp: file-like object
-    size: int
-    error_template: str
-
-    Returns
-    -------
-    a bytes object
-        The data read in bytes.
-
-    """
-    data = bytes()
-    while True:
-        # io files (default in python3) return None or raise on
-        # would-block, python2 file will truncate, probably nothing can be
-        # done about that.  note that regular files can't be non-blocking
-        try:
-            r = fp.read(size - len(data))
-            data += r
-            if len(r) == 0 or len(data) == size:
-                break
-        except io.BlockingIOError:
-            pass
-    if len(data) != size:
-        msg = "EOF: reading %s, expected %d bytes got %d"
-        raise ValueError(msg % (error_template, size, len(data)))
-    else:
-        return data
-
-
 def _reconstruct(*args, **kwargs):
     # Wrapper for numpy._core.multiarray._reconstruct with backward compat
     # for numpy 1.X

@@ -14,7 +14,6 @@ import threading
 import time
 import warnings
 import weakref
-from mmap import mmap
 from multiprocessing import util
 from pickle import HIGHEST_PROTOCOL, PicklingError, dumps, loads, whichmodule
 from uuid import uuid4
@@ -32,7 +31,7 @@ except ImportError:
 from .backports import make_memmap
 from .disk import delete_folder
 from .externals.loky.backend import resource_tracker
-from .numpy_pickle import dump, load, load_temporary_memmap
+from .numpy_pickle import _get_backing_memmap, dump, load, load_temporary_memmap
 
 # Some system have a ramdisk mounted by default, we can use it instead of /tmp
 # as the default folder to dump big arrays to share with subprocesses.
@@ -154,22 +153,6 @@ class _WeakArrayKeyMap:
 
 ###############################################################################
 # Support for efficient transient pickling of numpy data structures
-
-
-def _get_backing_memmap(a):
-    """Recursively look up the original np.memmap instance base if any."""
-    while True:
-        b = getattr(a, "base", None)
-        if b is None:
-            # TODO: check scipy sparse datastructure if scipy is installed
-            # a nor its descendants do not have a memmap base
-            return None
-
-        if isinstance(b, mmap):
-            # a is already a real memmap instance.
-            return a
-
-        a = b
 
 
 def _get_temp_dir(pool_folder_name, temp_folder=None):

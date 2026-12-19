@@ -4,10 +4,12 @@
 # Copyright (c) 2009 Gael Varoquaux
 # License: BSD Style, 3 clauses.
 
+import ctypes
 import io
 import os
 import pickle
 import warnings
+from mmap import mmap
 
 from .backports import make_memmap
 from .compressor import (
@@ -33,11 +35,9 @@ from .numpy_pickle_compat import (
     readPython2Error,
 )
 from .numpy_pickle_utils import (
-    BUFFER_SIZE,
     Pickler,
     Unpickler,
     _ensure_native_byte_order,
-    _read_bytes,
     _reconstruct,
     _validate_fileobject_and_memmap,
     _write_fileobject,
@@ -59,6 +59,31 @@ register_compressor("lz4", LZ4CompressorWrapper())
 # dtypes' alignments. For reference, see:
 # https://numpy.org/devdocs/dev/alignment.html
 NUMPY_ARRAY_ALIGNMENT_BYTES = 16
+
+
+def _read_bytes(f, data, chunk_size=1 << 20):
+    """Fill a byte buffer `data` by reading file `f`"""
+    view = memoryview(data)
+    pos, size = 0, len(view)
+
+    # Try to use readinto if available to avoid extra copy
+    readinto = getattr(f, "readinto", None)
+
+    while pos < size:
+        target = view[pos : pos + chunk_size]
+        if readinto is not None:
+            n = readinto(target)
+        else:
+            chunk = f.read(len(target))
+            n = len(chunk)
+            if n:
+                target[:n] = chunk
+
+        if n == 0:
+            raise ValueError(
+                f"EOF: reading array data, expected {size} bytes, got {pos}"
+            )
+        pos += n
 
 
 class NumpyArrayWrapper(object):
@@ -95,7 +120,7 @@ class NumpyArrayWrapper(object):
         self,
         subclass,
         shape,
-        order,
+        strides,
         dtype,
         allow_mmap=False,
         numpy_array_alignment_bytes=NUMPY_ARRAY_ALIGNMENT_BYTES,
@@ -103,7 +128,8 @@ class NumpyArrayWrapper(object):
         """Constructor. Store the useful information for later."""
         self.subclass = subclass
         self.shape = shape
-        self.order = order
+        if strides is not None:
+            self.strides = strides
         self.dtype = dtype
         self.allow_mmap = allow_mmap
         # We make numpy_array_alignment_bytes an instance attribute to allow us
@@ -122,21 +148,21 @@ class NumpyArrayWrapper(object):
         This function is an adaptation of the numpy write_array function
         available in version 1.10.1 in numpy/lib/format.py.
         """
-        # Set buffer size to 16 MiB to hide the Python loop overhead.
-        buffersize = max(16 * 1024**2 // array.itemsize, 1)
         if array.dtype.hasobject:
             # We contain Python objects so we cannot write out the data
             # directly. Instead, we will pickle it out with version 5 of the
             # pickle protocol.
             pickle.dump(array, pickler.file_handle, protocol=5)
         else:
-            numpy_array_alignment_bytes = self.safe_get_numpy_array_alignment_bytes()
-            if numpy_array_alignment_bytes is not None:
+            # TODO: redundant info numpy_array_alignment_bytes + padding_length_byte
+            if self.numpy_array_alignment_bytes is not None:
                 current_pos = pickler.file_handle.tell()
                 pos_after_padding_byte = current_pos + 1
-                padding_length = numpy_array_alignment_bytes - (
-                    pos_after_padding_byte % numpy_array_alignment_bytes
+                padding_length = (
+                    pos_after_padding_byte % self.numpy_array_alignment_bytes
                 )
+                if padding_length:
+                    padding_length = self.numpy_array_alignment_bytes - padding_length
                 # A single byte is written that contains the padding length in
                 # bytes
                 padding_length_byte = int.to_bytes(
@@ -148,13 +174,29 @@ class NumpyArrayWrapper(object):
                     padding = b"\xff" * padding_length
                     pickler.file_handle.write(padding)
 
-            for chunk in pickler.np.nditer(
-                array,
-                flags=["external_loop", "buffered", "zerosize_ok"],
-                buffersize=buffersize,
-                order=self.order,
-            ):
-                pickler.file_handle.write(chunk.tobytes("C"))
+            if hasattr(self, "strides"):
+                low, high = pickler.byte_bounds(array)
+                bytes = (ctypes.c_ubyte * (high - low)).from_address(low)
+                pickler.file_handle.write(bytes)
+            elif array.flags.c_contiguous:
+                pickler.file_handle.write(array.reshape(-1).view("uint8"))
+            else:
+                for chunk in pickler.np.nditer(
+                    array,
+                    flags=["external_loop", "buffered", "zerosize_ok"],
+                    op_flags=["readonly", "contig"],
+                    order="C",
+                    buffersize=max(1, (1 << 20) // array.itemsize),
+                ):
+                    pickler.file_handle.write(chunk.view("uint8"))
+
+    def get_nbytes_offset(self, np):
+        shape_int64 = [np.int64(x) for x in self.shape]
+        nbytes = self.dtype.itemsize + sum(
+            (n - 1) * abs(s) for n, s in zip(shape_int64, self.strides)
+        )
+        offset = sum((n - 1) * -s for n, s in zip(shape_int64, self.strides) if s < 0)
+        return nbytes, offset
 
     def read_array(self, unpickler, ensure_native_byte_order):
         """Read array from unpickler file handle.
@@ -163,12 +205,15 @@ class NumpyArrayWrapper(object):
         available in version 1.10.1 in numpy/lib/format.py.
         """
         if len(self.shape) == 0:
-            count = 1
+            nbytes = self.dtype.itemsize
         else:
-            # joblib issue #859: we cast the elements of self.shape to int64 to
-            # prevent a potential overflow when computing their product.
-            shape_int64 = [unpickler.np.int64(x) for x in self.shape]
-            count = unpickler.np.multiply.reduce(shape_int64)
+            if hasattr(self, "strides"):
+                nbytes, offset = self.get_nbytes_offset(unpickler.np)
+            else:
+                # joblib issue #859: we cast the elements of self.shape to int64 to
+                # prevent a potential overflow when computing their product.
+                shape_int64 = [unpickler.np.int64(x) for x in self.shape]
+                nbytes = self.dtype.itemsize * unpickler.np.multiply.reduce(shape_int64)
         # Now read the actual data.
         if self.dtype.hasobject:
             # The array contained Python objects, serialized as a nested
@@ -188,29 +233,24 @@ class NumpyArrayWrapper(object):
                 if padding_length != 0:
                     unpickler.file_handle.read(padding_length)
 
-            # This is not a real file. We have to read it the
-            # memory-intensive way.
-            # crc32 module fails on reads greater than 2 ** 32 bytes,
-            # breaking large reads from gzip streams. Chunk reads to
-            # BUFFER_SIZE bytes to avoid issue and reduce memory overhead
-            # of the read. In non-chunked case count < max_read_count, so
-            # only one read is performed.
-            max_read_count = BUFFER_SIZE // min(BUFFER_SIZE, self.dtype.itemsize)
+            array = unpickler.np.empty(nbytes, dtype=unpickler.np.uint8)
+            _read_bytes(unpickler.file_handle, array)
 
-            array = unpickler.np.empty(count, dtype=self.dtype)
-            for i in range(0, count, max_read_count):
-                read_count = min(max_read_count, count - i)
-                read_size = int(read_count * self.dtype.itemsize)
-                data = _read_bytes(unpickler.file_handle, read_size, "array data")
-                array[i : i + read_count] = unpickler.np.frombuffer(
-                    data, dtype=self.dtype, count=read_count
+            if hasattr(self, "strides"):
+                array = unpickler.np.ndarray(
+                    shape=self.shape,
+                    dtype=self.dtype,
+                    buffer=array,
+                    offset=offset,
+                    strides=self.strides,
                 )
-                del data
-
-            if self.order == "F":
+            if getattr(self, "order", "C") == "F":
+                # For pickles generated with joblib < 1.7
+                array = array.view(self.dtype)
                 array = array.reshape(self.shape[::-1])
                 array = array.transpose()
             else:
+                array = array.view(self.dtype)
                 array = array.reshape(self.shape)
 
         if ensure_native_byte_order:
@@ -234,16 +274,35 @@ class NumpyArrayWrapper(object):
         if unpickler.mmap_mode == "w+":
             unpickler.mmap_mode = "r+"
 
-        marray = make_memmap(
-            unpickler.filename,
-            dtype=self.dtype,
-            shape=self.shape,
-            order=self.order,
-            mode=unpickler.mmap_mode,
-            offset=offset,
-        )
+        if hasattr(self, "strides"):
+            nbytes, off = self.get_nbytes_offset(unpickler.np)
+            print(nbytes, off, self.shape, self.dtype, self.strides)
+            mm = make_memmap(
+                unpickler.filename,
+                mode=unpickler.mmap_mode,
+                offset=offset,
+                shape=nbytes,
+            )
+            marray = unpickler.np.ndarray(
+                shape=self.shape,
+                dtype=self.dtype,
+                buffer=mm,
+                offset=off,
+                strides=self.strides,
+            )
+        else:
+            marray = make_memmap(
+                unpickler.filename,
+                dtype=self.dtype,
+                shape=self.shape,
+                order=getattr(self, "order", "C"),
+                mode=unpickler.mmap_mode,
+                offset=offset,
+            )
+            nbytes = marray.nbytes
+
         # update the offset so that it corresponds to the end of the read array
-        unpickler.file_handle.seek(offset + marray.nbytes)
+        unpickler.file_handle.seek(offset + nbytes)
 
         if (
             numpy_array_alignment_bytes is None
@@ -336,14 +395,26 @@ class NumpyPickler(Pickler):
         # delayed import of numpy, to avoid tight coupling
         try:
             import numpy as np
+
+            try:
+                from numpy.lib.array_utils import byte_bounds  # NumPy >= 2.0
+            except ImportError:
+                from numpy import byte_bounds  # NumPy < 2.0
+            self.byte_bounds = byte_bounds
         except ImportError:
             np = None
         self.np = np
 
     def _create_array_wrapper(self, array):
         """Create and returns a numpy array wrapper from a numpy array."""
-        order = (
-            "F" if (array.flags.f_contiguous and not array.flags.c_contiguous) else "C"
+        # If the array is not C contiguous but is dense in memory,
+        # we copy memory and strides...
+        # Otherwise we store the array in C contiguous order
+        low, high = self.byte_bounds(array)
+        strides = (
+            array.strides
+            if not array.flags.c_contiguous and (high - low) <= array.nbytes
+            else None
         )
         allow_mmap = not self.buffered and not array.dtype.hasobject
 
@@ -356,7 +427,7 @@ class NumpyPickler(Pickler):
         wrapper = NumpyArrayWrapper(
             type(array),
             array.shape,
-            order,
+            strides,
             array.dtype,
             allow_mmap=allow_mmap,
             **kwargs,
@@ -652,6 +723,23 @@ def _unpickle(fobj, ensure_native_byte_order, filename="", mmap_mode=None):
     return obj
 
 
+def _get_backing_memmap(a):
+    """Recursively look up the original np.memmap instance base if any."""
+    while True:
+        b = getattr(a, "base", None)
+        if b is None:
+            # TODO: check scipy sparse datastructure if scipy is installed
+            # a nor its descendants do not have a memmap base
+            return None
+
+        if isinstance(b, mmap):
+            # a is already a real memmap instance.
+            return a
+
+        # Recursive exploration of the base ancestry
+        a = b
+
+
 def load_temporary_memmap(filename, mmap_mode, unlink_on_gc_collect):
     from ._memmapping_reducer import JOBLIB_MMAPS, add_maybe_unlink_finalizer
 
@@ -673,9 +761,9 @@ def load_temporary_memmap(filename, mmap_mode, unlink_on_gc_collect):
                 mmap_mode=validated_mmap_mode,
             )
 
-    JOBLIB_MMAPS.add(obj.filename)
+    JOBLIB_MMAPS.add(filename)
     if unlink_on_gc_collect:
-        add_maybe_unlink_finalizer(obj)
+        add_maybe_unlink_finalizer(_get_backing_memmap(obj))
     return obj
 
 
