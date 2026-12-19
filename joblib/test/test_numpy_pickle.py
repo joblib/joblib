@@ -255,11 +255,13 @@ def test_memmap_persistence(tmpdir):
 
 @with_numpy
 def test_non_contiguous_memmap_persistence(tmpdir):
-    filename = tmpdir.join("test.pkl").strpath
-    for a in [
-        np.arange(27).reshape(3, 3, 3)[::-1].transpose(1, 2, 0),
-        np.broadcast_to(np.array([10]), (3, 3, 3)),
-    ]:
+    for ind, a in enumerate(
+        [
+            np.arange(27).reshape(3, 3, 3)[::-1].transpose(1, 2, 0),
+            np.broadcast_to(np.array([10]), (3, 3, 3)),
+        ]
+    ):
+        filename = tmpdir.join(f"test_{ind}.pkl").strpath
         numpy_pickle.dump(a, filename)
         b = numpy_pickle.load(filename, mmap_mode="r+")
         np.testing.assert_array_equal(b, a)

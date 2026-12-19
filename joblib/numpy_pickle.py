@@ -149,7 +149,6 @@ class NumpyArrayWrapper(object):
         available in version 1.10.1 in numpy/lib/format.py.
         """
         if array.dtype.hasobject:
-            # TODO: do it without any NumpyArrayWrapper
             # We contain Python objects so we cannot write out the data
             # directly. Instead, we will pickle it out with version 5 of the
             # pickle protocol.
