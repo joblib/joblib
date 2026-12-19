@@ -224,39 +224,42 @@ class NumpyHasher(Hasher):
             else:
                 klass = obj.__class__
 
-            # 0d arrays need to be flattened because viewing them as bytes
-            # raises a ValueError exception.
-            data = obj if obj.ndim else obj.flatten()
+            if obj.nbytes:
+                # 0d arrays need to be flattened because viewing them as bytes
+                # raises a ValueError exception.
+                data = obj if obj.ndim else obj.flatten()
 
-            # When coerce_mlayout is False we can reorder axes to try to make
-            # data C contiguous
-            if not self.coerce_mlayout:
-                # First makes strides positive
-                data = data[
-                    tuple(slice(None, None, -1 if s < 0 else 1) for s in data.strides)
-                ]
-                # Then reorder axes by decreasing strides
-                order = sorted(
-                    range(data.ndim), key=lambda i: data.strides[i], reverse=True
-                )
-                data = data.transpose(order)
+                # When coerce_mlayout is False we can reorder axes to try to make
+                # data C contiguous
+                if not self.coerce_mlayout:
+                    # First makes strides positive
+                    data = data[
+                        tuple(
+                            slice(None, None, -1 if s < 0 else 1) for s in data.strides
+                        )
+                    ]
+                    # Then reorder axes by decreasing strides
+                    order = sorted(
+                        range(data.ndim), key=lambda i: data.strides[i], reverse=True
+                    )
+                    data = data.transpose(order)
 
-            # memoryview is not supported for some dtypes, e.g. datetime64, see
-            # https://github.com/numpy/numpy/issues/4983. The
-            # workaround is to view the array as bytes before
-            # taking the memoryview.
-            if data.flags.c_contiguous:
-                self._hash.update(memoryview(data.view(self.np.uint8)))
-            else:
-                # If data is not C contiguous we hash it chunk by chunk
-                for chunk in self.np.nditer(
-                    data,
-                    flags=["external_loop", "buffered", "zerosize_ok"],
-                    op_flags=[["readonly", "contig"]],
-                    order="C",
-                    buffersize=max(1, (1 << 20) // data.itemsize),  # ~1MB chunks
-                ):
-                    self._hash.update(memoryview(chunk.view(self.np.uint8)))
+                # memoryview is not supported for some dtypes, e.g. datetime64, see
+                # https://github.com/numpy/numpy/issues/4983. The
+                # workaround is to view the array as bytes before
+                # taking the memoryview.
+                if data.flags.c_contiguous:
+                    self._hash.update(memoryview(data.view(self.np.uint8)))
+                else:
+                    # If data is not C contiguous we hash it chunk by chunk
+                    for chunk in self.np.nditer(
+                        data,
+                        flags=["external_loop", "buffered", "zerosize_ok"],
+                        op_flags=[["readonly", "contig"]],
+                        order="C",
+                        buffersize=max(1, (1 << 20) // data.itemsize),  # ~1MB chunks
+                    ):
+                        self._hash.update(memoryview(chunk.view(self.np.uint8)))
 
             # We also return the dtype and the shape, to distinguish
             # different views on the same data with different dtypes.

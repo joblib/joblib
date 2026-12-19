@@ -449,6 +449,16 @@ def test_0d_and_1d_array_hashing_is_different():
 
 
 @with_numpy
+def test_void_array():
+    dtype = [("x", "i4"), ("z", "V0")]
+    for s1 in range(1, 4):
+        a = np.zeros(s1, dtype)["z"]
+        for s2 in range(s1, 4):
+            b = np.zeros(s2, dtype)["z"]
+            assert (hash(a) == hash(b)) == (s1 == s2)
+
+
+@with_numpy
 def test_hashes_stay_the_same_with_numpy_objects():
     # Note: joblib used to test numpy objects hashing by comparing the produced
     # hash of an object with some hard-coded target value to guarantee that
