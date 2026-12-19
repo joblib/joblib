@@ -85,10 +85,10 @@ pre-commit checks can be disabled for a single commit with::
 Running the test suite
 ======================
 
-To run the test suite, you need the pytest (version >= 3) and coverage modules.
-Run the test suite using::
+Install the checkout in editable mode with its test dependencies, then run the
+suite::
 
-    pip install joblib[test]
+    python -m pip install -e '.[test]'
     pytest joblib
 
 from the root of the project.
@@ -96,10 +96,9 @@ from the root of the project.
 Building the docs
 =================
 
-To build the docs you need to have sphinx (>=1.4) and some dependencies
-installed::
+Install the local checkout with its documentation dependencies::
 
-    pip install .[docs]
+    python -m pip install '.[docs]'
 
 The docs can then be built with the following command::
 
@@ -117,9 +116,8 @@ following command::
     pip install build
     python -m build --sdist
 
-The tarball will be created in the `dist` directory. This command will create
-the resulting tarball that can be installed with no extra dependencies than the
-Python standard library.
+The tarball will be created in the `dist` directory. Installing the tarball with pip also installs the runtime dependencies declared
+in ``pyproject.toml``.
 
 Making a release and uploading it to PyPI
 =========================================
