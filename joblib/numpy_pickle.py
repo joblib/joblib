@@ -277,7 +277,8 @@ class NumpyArrayWrapper(object):
 
         if hasattr(self, "strides"):
             nbytes, off = self.get_nbytes_offset(unpickler.np)
-            marray = make_memmap(
+            print(nbytes, off, self.shape, self.dtype, self.strides)
+            mm = make_memmap(
                 unpickler.filename,
                 mode=unpickler.mmap_mode,
                 offset=offset,
@@ -286,7 +287,7 @@ class NumpyArrayWrapper(object):
             marray = unpickler.np.ndarray(
                 shape=self.shape,
                 dtype=self.dtype,
-                buffer=marray,
+                buffer=mm,
                 offset=off,
                 strides=self.strides,
             )
@@ -299,9 +300,10 @@ class NumpyArrayWrapper(object):
                 mode=unpickler.mmap_mode,
                 offset=offset,
             )
+            nbytes = marray.nbytes
 
         # update the offset so that it corresponds to the end of the read array
-        unpickler.file_handle.seek(offset + marray.nbytes)
+        unpickler.file_handle.seek(offset + nbytes)
 
         if (
             numpy_array_alignment_bytes is None
