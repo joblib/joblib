@@ -183,7 +183,7 @@ class Hasher(Pickler):
 class NumpyHasher(Hasher):
     """Special case the hasher for when numpy is loaded."""
 
-    def __init__(self, hash_name="md5", coerce_mmap=False):
+    def __init__(self, hash_name="md5", coerce_mmap=False, coerce_mlayout=False):
         """
         Parameters
         ----------
@@ -192,45 +192,26 @@ class NumpyHasher(Hasher):
         coerce_mmap: boolean
             Make no difference between np.memmap and np.ndarray
             objects.
+        coerce_mlayout: boolean
+            Make no difference between arrays with different memory layouts
+            (same content, but different strides).
         """
         self.coerce_mmap = coerce_mmap
+        self.coerce_mlayout = coerce_mlayout
         Hasher.__init__(self, hash_name=hash_name)
         # delayed import of numpy, to avoid tight coupling
         import numpy as np
 
         self.np = np
-        if hasattr(np, "getbuffer"):
-            self._getbuffer = np.getbuffer
-        else:
-            self._getbuffer = memoryview
 
     def save(self, obj):
         """Subclass the save method, to hash ndarray subclass, rather
         than pickling them. Off course, this is a total abuse of
         the Pickler class.
         """
-        if isinstance(obj, self.np.ndarray) and not obj.dtype.hasobject:
-            # Compute a hash of the object
-            # The update function of the hash requires a c_contiguous buffer.
-            if obj.shape == ():
-                # 0d arrays need to be flattened because viewing them as bytes
-                # raises a ValueError exception.
-                obj_c_contiguous = obj.flatten()
-            elif obj.flags.c_contiguous:
-                obj_c_contiguous = obj
-            elif obj.flags.f_contiguous:
-                obj_c_contiguous = obj.T
-            else:
-                # Cater for non-single-segment arrays: this creates a
-                # copy, and thus alleviates this issue.
-                # XXX: There might be a more efficient way of doing this
-                obj_c_contiguous = obj.flatten()
-
-            # memoryview is not supported for some dtypes, e.g. datetime64, see
-            # https://github.com/numpy/numpy/issues/4983. The
-            # workaround is to view the array as bytes before
-            # taking the memoryview.
-            self._hash.update(self._getbuffer(obj_c_contiguous.view(self.np.uint8)))
+        if isinstance(obj, self.np.ndarray):
+            if obj.dtype.hasobject:
+                return Hasher.save(self, obj)
 
             # We store the class, to be able to distinguish between
             # Objects with the same binary content, but different
@@ -242,11 +223,51 @@ class NumpyHasher(Hasher):
                 klass = self.np.ndarray
             else:
                 klass = obj.__class__
+
+            if obj.nbytes:
+                # 0d arrays need to be flattened because viewing them as bytes
+                # raises a ValueError exception.
+                data = obj if obj.ndim else obj.flatten()
+
+                # When coerce_mlayout is False we can reorder axes to try to make
+                # data C contiguous
+                if not self.coerce_mlayout:
+                    # First makes strides positive
+                    data = data[
+                        tuple(
+                            slice(None, None, -1 if s < 0 else 1) for s in data.strides
+                        )
+                    ]
+                    # Then reorder axes by decreasing strides
+                    order = sorted(
+                        range(data.ndim), key=lambda i: data.strides[i], reverse=True
+                    )
+                    data = data.transpose(order)
+
+                # memoryview is not supported for some dtypes, e.g. datetime64, see
+                # https://github.com/numpy/numpy/issues/4983. The
+                # workaround is to view the array as bytes before
+                # taking the memoryview.
+                if data.flags.c_contiguous:
+                    self._hash.update(memoryview(data.view(self.np.uint8)))
+                else:
+                    # If data is not C contiguous we hash it chunk by chunk
+                    for chunk in self.np.nditer(
+                        data,
+                        flags=["external_loop", "buffered", "zerosize_ok"],
+                        op_flags=[["readonly", "contig"]],
+                        order="C",
+                        buffersize=max(1, (1 << 20) // data.itemsize),  # ~1MB chunks
+                    ):
+                        self._hash.update(memoryview(chunk.view(self.np.uint8)))
+
             # We also return the dtype and the shape, to distinguish
             # different views on the same data with different dtypes.
-
             # The object will be pickled by the pickler hashed at the end.
-            obj = (klass, ("HASHED", obj.dtype, obj.shape, obj.strides))
+            if self.coerce_mlayout:
+                obj = _MyHash(klass, obj.dtype, obj.shape)
+            else:
+                obj = _MyHash(klass, obj.dtype, obj.shape, obj.strides)
         elif isinstance(obj, self.np.dtype):
             # numpy.dtype consistent hashing is tricky to get right. This comes
             # from the fact that atomic np.dtype objects are interned:
@@ -263,13 +284,11 @@ class NumpyHasher(Hasher):
             # the serialization (and thus the pickle memoization) of each dtype
             # using each time a different ``pickle.dumps`` call unrelated to
             # the current Hasher instance.
-            self._hash.update("_HASHED_DTYPE".encode("utf-8"))
-            self._hash.update(pickle.dumps(obj))
-            return
+            obj = _MyHash(obj.__class__, pickle.dumps(obj))
         Hasher.save(self, obj)
 
 
-def hash(obj, hash_name="md5", coerce_mmap=False):
+def hash(obj, hash_name="md5", coerce_mmap=False, coerce_mlayout=False):
     """Quick calculation of a hash to identify uniquely Python objects
     containing numpy arrays.
 
@@ -280,6 +299,9 @@ def hash(obj, hash_name="md5", coerce_mmap=False):
         faster.
     coerce_mmap: boolean
         Make no difference between np.memmap and np.ndarray
+    coerce_mlayout: boolean
+        Make no difference between arrays with different memory layouts
+        (same content, but different strides).
     """
     valid_hash_names = ("md5", "sha1")
     if hash_name not in valid_hash_names:
@@ -289,7 +311,11 @@ def hash(obj, hash_name="md5", coerce_mmap=False):
             )
         )
     if "numpy" in sys.modules:
-        hasher = NumpyHasher(hash_name=hash_name, coerce_mmap=coerce_mmap)
+        hasher = NumpyHasher(
+            hash_name=hash_name,
+            coerce_mmap=coerce_mmap,
+            coerce_mlayout=coerce_mlayout,
+        )
     else:
         hasher = Hasher(hash_name=hash_name)
     return hasher.hash(obj)

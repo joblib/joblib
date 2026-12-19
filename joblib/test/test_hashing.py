@@ -170,13 +170,19 @@ def test_numpy_datetime_array(dtype):
 
 
 @with_numpy
-def test_hash_numpy_noncontiguous():
-    a = np.asarray(np.arange(6000).reshape((1000, 2, 3)), order="F")[:, :1, :]
-    b = np.ascontiguousarray(a)
-    assert hash(a) != hash(b)
+@parametrize("coerce_mlayout", [True, False])
+def test_hash_numpy_noncontiguous(coerce_mlayout):
+    a = np.asarray(np.arange(30).reshape((5, 2, 3)), order="F")[:, :1, :]
 
-    c = np.asfortranarray(a)
-    assert hash(a) != hash(c)
+    for b in [
+        np.ascontiguousarray(a),
+        np.asfortranarray(a),
+        a.copy(),
+    ]:
+        assert (
+            hash(a, coerce_mlayout=coerce_mlayout)
+            == hash(b, coerce_mlayout=coerce_mlayout)
+        ) == coerce_mlayout
 
 
 @with_numpy
@@ -280,6 +286,7 @@ def test_numpy_scalar():
     a = np.float64(2.0)
     b = np.float64(3.0)
     assert hash(a) != hash(b)
+    assert hash(np.array(a)) != hash(np.array(b))
 
 
 def test_dict_hash(tmpdir):
@@ -432,16 +439,6 @@ def test_hashes_stay_the_same(to_hash, expected):
 
 
 @with_numpy
-def test_hashes_are_different_between_c_and_fortran_contiguous_arrays():
-    # We want to be sure that the c-contiguous and f-contiguous versions of the
-    # same array produce 2 different hashes.
-    rng = np.random.RandomState(0)
-    arr_c = rng.random_sample((10, 10))
-    arr_f = np.asfortranarray(arr_c)
-    assert hash(arr_c) != hash(arr_f)
-
-
-@with_numpy
 def test_0d_array():
     hash(np.array(0))
 
@@ -449,6 +446,16 @@ def test_0d_array():
 @with_numpy
 def test_0d_and_1d_array_hashing_is_different():
     assert hash(np.array(0)) != hash(np.array([0]))
+
+
+@with_numpy
+def test_void_array():
+    dtype = [("x", "i4"), ("z", "V0")]
+    for s1 in range(1, 4):
+        a = np.zeros(s1, dtype)["z"]
+        for s2 in range(s1, 4):
+            b = np.zeros(s2, dtype)["z"]
+            assert (hash(a) == hash(b)) == (s1 == s2)
 
 
 @with_numpy
