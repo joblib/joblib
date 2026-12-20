@@ -375,6 +375,49 @@ class BinaryZlibFile(io.BufferedIOBase):
                 "The underlying file object does not support seeking"
             )
 
+    def _is_next_stream(self, data):
+        if len(data) < 2:
+            return False
+        is_gzip = data[:2] == _GZIP_PREFIX
+        cmf, flg = data[0], data[1]
+        is_zlib = (cmf & 0x0F) == 8 and (cmf >> 4) <= 7 and ((cmf << 8) | flg) % 31 == 0
+        if 16 <= self.wbits <= 31:
+            return is_gzip
+        if 32 <= self.wbits <= 47:
+            return is_gzip or is_zlib
+        if 0 <= self.wbits <= 15:
+            return is_zlib
+        return False
+
+    def _read_next_stream_block(self):
+        rawblock = self._decompressor.unused_data
+        skipped_zeros = False
+        if 16 <= self.wbits <= 47:
+            # Gzip members may be separated by zero-byte padding
+            # (see http://www.gzip.org/#faq8 and stdlib gzip._GzipReader).
+            while True:
+                stripped = rawblock.lstrip(b"\x00")
+                if len(stripped) != len(rawblock):
+                    skipped_zeros = True
+                rawblock = stripped
+                if rawblock:
+                    break
+                chunk = self._fp.read(_BUFFER_SIZE)
+                if not chunk:
+                    break
+                rawblock = chunk
+        while len(rawblock) < 2:
+            chunk = self._fp.read(_BUFFER_SIZE)
+            if not chunk:
+                break
+            rawblock += chunk
+        if skipped_zeros:
+            if len(rawblock) < 2 or rawblock[:2] != _GZIP_PREFIX:
+                return b""
+        elif not self._is_next_stream(rawblock):
+            return b""
+        return rawblock
+
     # Fill the readahead buffer if it is empty. Returns False on EOF.
     def _fill_buffer(self):
         if self._mode == _MODE_READ_EOF:
@@ -382,17 +425,23 @@ class BinaryZlibFile(io.BufferedIOBase):
         # Depending on the input data, our call to the decompressor may not
         # return any data. In this case, try again after reading another block.
         while self._buffer_offset == len(self._buffer):
-            try:
-                rawblock = self._decompressor.unused_data or self._fp.read(_BUFFER_SIZE)
+            if self._decompressor.eof:
+                rawblock = self._read_next_stream_block()
                 if not rawblock:
-                    raise EOFError
-            except EOFError:
-                # End-of-stream marker and end of file. We're good.
-                self._mode = _MODE_READ_EOF
-                self._size = self._pos
-                return False
+                    # End-of-stream marker followed by EOF or non-compressed
+                    # trailing data. We're good.
+                    self._mode = _MODE_READ_EOF
+                    self._size = self._pos
+                    return False
+                # Continue to next concatenated stream.
+                self._decompressor = zlib.decompressobj(self.wbits)
             else:
-                self._buffer = self._decompressor.decompress(rawblock)
+                rawblock = self._fp.read(_BUFFER_SIZE)
+                if not rawblock:
+                    self._mode = _MODE_READ_EOF
+                    self._size = self._pos
+                    return False
+            self._buffer = self._decompressor.decompress(rawblock)
             self._buffer_offset = 0
         return True
 

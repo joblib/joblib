@@ -8,6 +8,10 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Fix an infinite loop and unbounded memory growth in ``BinaryZlibFile`` and
+  ``BinaryGzipFile`` when reading concatenated compressed streams or trailing
+  bytes after the end of a zlib/gzip stream.
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967
