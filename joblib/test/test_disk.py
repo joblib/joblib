@@ -117,3 +117,11 @@ def test_delete_folder_keeps_retrying_permission_errors(tmp_path, monkeypatch):
         disk.delete_folder(folder)
     assert len(attempts) == disk.RM_SUBDIRS_N_RETRY + 1
     assert folder.exists()
+
+
+def test_mkdirp_existing_file(tmp_path):
+    path = tmp_path / "not_a_directory"
+    path.write_text("unchanged")
+    with raises(FileExistsError):
+        mkdirp(path)
+    assert path.read_text() == "unchanged"
