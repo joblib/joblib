@@ -7,7 +7,6 @@ Disk management utilities.
 # Copyright (c) 2010 Gael Varoquaux
 # License: BSD Style, 3 clauses.
 
-import errno
 import os
 import shutil
 import sys
@@ -54,11 +53,7 @@ def mkdirp(d):
     """Ensure directory d exists (like mkdir -p on Unix)
     No guarantee that the directory is writable.
     """
-    try:
-        os.makedirs(d)
-    except OSError as e:
-        if e.errno != errno.EEXIST:
-            raise
+    os.makedirs(d, exist_ok=True)
 
 
 # if a rmtree operation fails in rm_subdirs, wait for this much time (in secs),
