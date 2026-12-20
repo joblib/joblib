@@ -389,6 +389,35 @@ class BinaryZlibFile(io.BufferedIOBase):
             return is_zlib
         return False
 
+    def _read_next_stream_block(self):
+        rawblock = self._decompressor.unused_data
+        skipped_zeros = False
+        if 16 <= self.wbits <= 47:
+            # Gzip members may be separated by zero-byte padding
+            # (see http://www.gzip.org/#faq8 and stdlib gzip._GzipReader).
+            while True:
+                stripped = rawblock.lstrip(b"\x00")
+                if len(stripped) != len(rawblock):
+                    skipped_zeros = True
+                rawblock = stripped
+                if rawblock:
+                    break
+                chunk = self._fp.read(_BUFFER_SIZE)
+                if not chunk:
+                    break
+                rawblock = chunk
+        while len(rawblock) < 2:
+            chunk = self._fp.read(_BUFFER_SIZE)
+            if not chunk:
+                break
+            rawblock += chunk
+        if skipped_zeros:
+            if len(rawblock) < 2 or rawblock[:2] != _GZIP_PREFIX:
+                return b""
+        elif not self._is_next_stream(rawblock):
+            return b""
+        return rawblock
+
     # Fill the readahead buffer if it is empty. Returns False on EOF.
     def _fill_buffer(self):
         if self._mode == _MODE_READ_EOF:
@@ -397,13 +426,8 @@ class BinaryZlibFile(io.BufferedIOBase):
         # return any data. In this case, try again after reading another block.
         while self._buffer_offset == len(self._buffer):
             if self._decompressor.eof:
-                rawblock = self._decompressor.unused_data
-                while len(rawblock) < 2:
-                    chunk = self._fp.read(_BUFFER_SIZE)
-                    if not chunk:
-                        break
-                    rawblock += chunk
-                if not self._is_next_stream(rawblock):
+                rawblock = self._read_next_stream_block()
+                if not rawblock:
                     # End-of-stream marker followed by EOF or non-compressed
                     # trailing data. We're good.
                     self._mode = _MODE_READ_EOF

@@ -1195,6 +1195,73 @@ def test_binary_zlibfile_corrupt_second_member_buffering_parity(
             assert _read_in_chunks(fz, 2) == b"member-one"
 
 
+def test_binary_gzipfile_zero_padding_between_members():
+    # Match stdlib gzip: skip zero-byte padding between concatenated gzip
+    # members, including when padding crosses underlying read boundaries.
+    first_member = gzip.compress(b"first")
+    second_member = gzip.compress(b"second")
+
+    class _FixedChunkBytesIO(io.BytesIO):
+        def __init__(self, buf, chunk_size):
+            super().__init__(buf)
+            self._chunk_size = chunk_size
+
+        def read(self, size=-1):
+            if size is None or size < 0 or size > self._chunk_size:
+                size = self._chunk_size
+            return super().read(size)
+
+    def _read_in_chunks(stream, read_size):
+        out = []
+        while True:
+            chunk = stream.read(read_size)
+            if not chunk:
+                break
+            out.append(chunk)
+        return b"".join(out)
+
+    for padding in (b"\x00", b"\x00" * 5, b"\x00" * (BinaryGzipFile.wbits + 65540)):
+        raw = first_member + padding + second_member
+        assert gzip.decompress(raw) == b"firstsecond"
+        with BinaryGzipFile(io.BytesIO(raw), "rb") as fz:
+            assert fz.read() == b"firstsecond"
+
+    # Zero padding split across small underlying chunk reads (1- and 2-byte)
+    # and small caller read sizes.
+    padded = first_member + b"\x00" * 5 + second_member
+    for fp_factory in (
+        lambda b: io.BytesIO(b),
+        lambda b: _FixedChunkBytesIO(b, 2),
+        lambda b: _FixedChunkBytesIO(b, 1),
+    ):
+        with BinaryGzipFile(fp_factory(padded), "rb") as fz:
+            assert fz.read() == b"firstsecond"
+        with BinaryGzipFile(fp_factory(padded), "rb") as fz:
+            assert _read_in_chunks(fz, 2) == b"firstsecond"
+
+    # Zero padding followed by a corrupt second gzip member still raises.
+    corrupt_second = bytearray(second_member)
+    corrupt_second[-6] ^= 0xFF
+    corrupt_padded = first_member + b"\x00" * 5 + bytes(corrupt_second)
+    for fp_factory in (
+        lambda b: io.BytesIO(b),
+        lambda b: _FixedChunkBytesIO(b, 1),
+    ):
+        with raises(zlib.error):
+            with BinaryGzipFile(fp_factory(corrupt_padded), "rb") as fz:
+                fz.read()
+
+    # Zero padding followed by non-gzip bytes or EOF stops cleanly at member 1.
+    for trailing in (b"\x00" * 5 + b"garbage", b"\x00" * 70000):
+        with BinaryGzipFile(io.BytesIO(first_member + trailing), "rb") as fz:
+            assert fz.read() == b"first"
+
+    # Zlib mode does not skip zero padding between members.
+    zlib_padded = zlib.compress(b"first") + b"\x00" * 5 + zlib.compress(b"second")
+    with BinaryZlibFile(io.BytesIO(zlib_padded), "rb") as fz:
+        assert fz.read() == b"first"
+
+
 @parametrize("compress", [True, "zlib", "gzip"])
 def test_load_concatenated_compressed_dumps(tmpdir, compress):
     # Non-regression test for #1161: loading from a file containing multiple
