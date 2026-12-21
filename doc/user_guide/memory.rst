@@ -370,7 +370,10 @@ Gotchas
   1
 
 * **memory cannot be used on some complex objects**, e.g. a callable
-  object with a `__call__` method.
+  object with a `__call__` method. This refers to the object passed to
+  ``memory.cache`` as the callable, not to every object passed as an argument
+  to a cached function. For limitations on arguments, see the note below on
+  non-reproducible pickle representations.
 
   However, it works on numpy ufuncs::
 
@@ -465,6 +468,16 @@ Gotchas
 
   To avoid this issue, a good practice is to use ``Memory.cache`` with
   functions that take simple input arguments when possible.
+
+* **Persisting input arguments is slow**. A warning beginning with
+  ``Persisting input arguments took`` measures the time spent recording
+  metadata for a cached call after it has been computed. It does not mean the
+  result is incorrect or that NumPy arrays cannot be cached. Joblib records
+  the text representation of each argument, so an expensive ``repr()`` or a
+  large representation can make this step slow. If the warning is frequent,
+  measure whether caching saves time for that function. When practical, pass
+  smaller inputs or cache a coarser-grained computation so this cost is
+  smaller relative to the work the cache avoids.
 
 
 Ignoring some arguments
