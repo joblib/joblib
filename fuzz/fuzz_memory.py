@@ -149,6 +149,7 @@ def _memstr(fdp):
         pass
 
 
+@atheris.instrument_func
 def TestOneInput(data):
     fdp = atheris.FuzzedDataProvider(data)
     target = fdp.ConsumeIntInRange(0, 4)
@@ -163,7 +164,9 @@ def TestOneInput(data):
 
 
 def main():
-    atheris.instrument_all()
+    # Not instrument_all(): it would add module objects to the constants of the
+    # cached functions, and joblib hashes those when it cannot find the source,
+    # as in the bundled executables that OSS-Fuzz runs.
     atheris.Setup(sys.argv, TestOneInput)
     atheris.Fuzz()
 
