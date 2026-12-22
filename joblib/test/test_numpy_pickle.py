@@ -1043,6 +1043,37 @@ def test_binary_zlibfile_seek_before_start(compressor_class):
             assert fz.read() == b"fg"
 
 
+@parametrize("compressor_class", [BinaryZlibFile, BinaryGzipFile])
+def test_binary_zlibfile_mixed_seeks_match_gzip(compressor_class):
+    # Seeks before the start mixed with reads on a single open file behave as
+    # in the standard library, including across the internal read buffer.
+    data = bytes(range(256)) * 100
+    buffer = io.BytesIO()
+    with compressor_class(buffer, "wb") as fz:
+        fz.write(data)
+    buffer.seek(0)
+
+    operations = [
+        (-10, io.SEEK_SET, 3),
+        (2, io.SEEK_CUR, 5),
+        (-100, io.SEEK_CUR, 9000),
+        (-20, io.SEEK_CUR, 40),
+        (-len(data) - 1, io.SEEK_END, 1),
+        (-1, io.SEEK_SET, 0),
+        (-5, io.SEEK_END, 10),
+        (-2 * len(data), io.SEEK_CUR, 4),
+        (10, io.SEEK_SET, 6),
+    ]
+    with (
+        compressor_class(buffer, "rb") as fz,
+        gzip.GzipFile(fileobj=io.BytesIO(gzip.compress(data))) as expected,
+    ):
+        for offset, whence, size in operations:
+            assert fz.seek(offset, whence) == expected.seek(offset, whence)
+            assert fz.read(size) == expected.read(size)
+            assert fz.tell() == expected.tell()
+
+
 @parametrize("bad_value", [-1, 10, 15, "a", (), {}])
 def test_binary_zlibfile_bad_compression_levels(tmpdir, bad_value):
     filename = tmpdir.join("test.pkl").strpath
