@@ -392,3 +392,34 @@ def test_memory_partial_of_sync_instance_and_class_stay_sync(tmp_path):
     instance = cached(7)
     assert isinstance(instance, _AsyncCallClass)
     assert instance.value == 7
+
+
+class _SyncPartial(partial):
+    """partial subclass whose sync __call__ ignores the wrapped callable."""
+
+    def __call__(self, *args, **kwargs):
+        return 42
+
+
+class _AsyncPartial(partial):
+    """partial subclass whose async __call__ ignores the wrapped callable."""
+
+    async def __call__(self, *args, **kwargs):
+        return 43
+
+
+def test_memory_sync_partial_subclass_uses_sync_wrapper(tmp_path):
+    """A sync-__call__ partial subclass wrapping an async function is sync."""
+    cached = Memory(location=tmp_path, verbose=0).cache(_SyncPartial(_async_call))
+    assert isinstance(cached, MemorizedFunc)
+    assert not isinstance(cached, AsyncMemorizedFunc)
+    assert cached(1) == 42
+
+
+@pytest.mark.asyncio
+async def test_memory_async_partial_subclass_uses_async_wrapper(tmp_path):
+    """An async-__call__ partial subclass wrapping a sync function is async."""
+    cached = Memory(location=tmp_path, verbose=0).cache(_AsyncPartial(abs))
+    assert isinstance(cached, AsyncMemorizedFunc)
+    assert await cached(-1) == 43
+    assert await cached(-1) == 43

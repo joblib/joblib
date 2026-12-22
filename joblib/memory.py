@@ -60,8 +60,19 @@ def _is_coroutine_function(func):
     whose ``__call__`` is async. Classes are excluded: calling a class
     builds an instance, even when its ``__call__`` is async.
     """
-    while isinstance(func, functools.partial):
+    # Only unwrap partials that use partial.__call__: a subclass that
+    # overrides __call__ decides for itself whether calling it is async,
+    # regardless of the wrapped callable.
+    while (
+        isinstance(func, functools.partial)
+        and type(func).__call__ is functools.partial.__call__
+    ):
         func = func.func
+    if isinstance(func, functools.partial):
+        # Overridden __call__ (see above). inspect.iscoroutinefunction
+        # would unwrap the partial and ignore the override, so check
+        # the type's __call__ directly.
+        return inspect.iscoroutinefunction(type(func).__call__)
     if inspect.iscoroutinefunction(func):
         return True
     if isinstance(func, type):
