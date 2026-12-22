@@ -998,8 +998,20 @@ class Memory(Logger):
         corresponding to the compression level.
 
     verbose: int, optional
-        Verbosity flag, controls the debug messages that are issued
-        as functions are evaluated.
+        Verbosity for the default filesystem backend. Higher levels include
+        the messages from lower levels:
+
+        * 0: no routine messages.
+        * 1 (default): show function calls and their durations on cache misses.
+        * 2: also announce when a cached result is loaded.
+        * 5: also show how long loading took.
+        * 10: include the filesystem path when loading a cached result.
+        * 11: also report cache misses and where results are stored.
+        * 20: log details of each cache lookup, including the function
+          signature, argument hash, and store location.
+
+        Override this setting for an individual function with
+        :meth:`cache`.
 
     backend_options: dict, optional
         Contains a dictionary of named parameters used to configure
