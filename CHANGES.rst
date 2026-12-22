@@ -8,6 +8,12 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Fix ``BinaryZlibFile`` and ``BinaryGzipFile`` seeking to a position before
+  the start of the stream: the file now rewinds to the start, instead of
+  returning no data on the next short read and reporting a wrong position on
+  the next relative seek.
+  https://github.com/joblib/joblib/pull/1981
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967
