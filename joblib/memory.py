@@ -53,6 +53,35 @@ FIRST_LINE_TEXT = "# first line:"
 # mechanism.
 
 
+def _is_coroutine_function(func):
+    """Return True if calling `func` returns a coroutine.
+
+    This covers plain async functions as well as callable instances
+    whose ``__call__`` is async. Classes are excluded: calling a class
+    builds an instance, even when its ``__call__`` is async.
+    """
+    # Only unwrap partials that use partial.__call__: a subclass that
+    # overrides __call__ decides for itself whether calling it is async,
+    # regardless of the wrapped callable.
+    while (
+        isinstance(func, functools.partial)
+        and type(func).__call__ is functools.partial.__call__
+    ):
+        func = func.func
+    if isinstance(func, functools.partial):
+        # Overridden __call__ (see above). inspect.iscoroutinefunction
+        # would unwrap the partial and ignore the override, so check
+        # the type's __call__ directly.
+        return inspect.iscoroutinefunction(type(func).__call__)
+    if inspect.iscoroutinefunction(func):
+        return True
+    if isinstance(func, type):
+        return False
+    # Implicit invocation looks up __call__ on the type, so an instance
+    # attribute shadowing it must not affect the detection.
+    return inspect.iscoroutinefunction(getattr(type(func), "__call__", None))
+
+
 def extract_first_line(func_code):
     """Extract the first line information from the function code
     text if available.
@@ -1105,7 +1134,7 @@ class Memory(Logger):
         if self.store_backend is None:
             cls = (
                 AsyncNotMemorizedFunc
-                if inspect.iscoroutinefunction(func)
+                if _is_coroutine_function(func)
                 else NotMemorizedFunc
             )
             return cls(func)
@@ -1115,7 +1144,7 @@ class Memory(Logger):
             mmap_mode = self.mmap_mode
         if isinstance(func, MemorizedFunc):
             func = func.func
-        cls = AsyncMemorizedFunc if inspect.iscoroutinefunction(func) else MemorizedFunc
+        cls = AsyncMemorizedFunc if _is_coroutine_function(func) else MemorizedFunc
 
         # To reuse backend_options which is not an argument of MemorizedFunc
         # we recreate the store_backend here
