@@ -533,7 +533,7 @@ def dump(value, filename, compress=0, protocol=None):
     """
 
     if isinstance(filename, os.PathLike):
-        filename = os.fspath(filename)
+        filename = os.fsdecode(filename)
 
     is_filename = isinstance(filename, str)
     is_fileobj = hasattr(filename, "write")
