@@ -1088,7 +1088,9 @@ def test_pathlib(tmpdir):
     assert numpy_pickle.load(Path(filename)) == value
 
 
-def test_dump_and_load_accept_os_pathlike(tmpdir):
+@parametrize("path_type", [str, os.fsencode])
+@parametrize("suffix,compressor", [(".pkl", "not-compressed"), (".pkl.gz", "gzip")])
+def test_dump_and_load_accept_os_pathlike(tmpdir, path_type, suffix, compressor):
     # dump() previously only accepted str and pathlib.Path, rejecting any
     # other os.PathLike (e.g. BIDSPath from mne-bids). load() already worked
     # because open() accepts os.PathLike; this test ensures both are consistent.
@@ -1097,11 +1099,14 @@ def test_dump_and_load_accept_os_pathlike(tmpdir):
             self._path = path
 
         def __fspath__(self):
-            return str(self._path)
+            return path_type(self._path)
 
-    path = CustomPath(tmpdir.join("test_pathlike.pkl").strpath)
+    filename = tmpdir.join("test_pathlike" + suffix).strpath
+    path = CustomPath(filename)
     value = {"key": [1, 2, 3]}
-    numpy_pickle.dump(value, path)
+    assert numpy_pickle.dump(value, path) == [filename]
+    with open(filename, "rb") as f:
+        assert _detect_compressor(f) == compressor
     assert numpy_pickle.load(path) == value
 
 
