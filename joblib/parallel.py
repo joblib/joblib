@@ -1029,13 +1029,15 @@ class Parallel(Logger):
     prefer: str in {'processes', 'threads'} or None, default=None
         Soft hint to choose the default backend if no specific backend
         was selected with the :func:`~parallel_config` context manager.
+        ``None`` adds no preference and leaves the configured backend in effect
+        (normally ``loky`` unless configured otherwise).
         The default process-based backend is 'loky' and the default
         thread-based backend is 'threading'. Ignored if the ``backend``
         parameter is specified.
     require: 'sharedmem' or None, default=None
-        Hard constraint to select the backend. If set to 'sharedmem',
-        the selected backend will be single-host and thread-based even
-        if the user asked for a non-thread based backend with
+        Hard constraint to select the backend. ``None`` adds no constraint.
+        If set to 'sharedmem', the selected backend will be single-host and
+        thread-based even if the user asked for a non-thread based backend with
         :func:`~joblib.parallel_config`.
     verbose: int, default=0
         The verbosity level: if non zero, progress messages are
