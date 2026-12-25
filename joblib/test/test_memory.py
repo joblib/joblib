@@ -20,6 +20,7 @@ import textwrap
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import pytest
 
@@ -1752,22 +1753,29 @@ class TestCacheValidationCallback:
         assert d1["run"]
         assert not d2["run"]
 
-    def test_memory_expires_after(self, tmp_path):
+    @pytest.mark.thread_unsafe  # patches the clock in joblib.memory
+    def test_memory_expires_after(self, tmp_path, monkeypatch):
         "Test expiry of old cached results"
+        now = 1000.0
+        monkeypatch.setattr("joblib.memory.time", SimpleNamespace(time=lambda: now))
         memory = Memory(location=tmp_path, verbose=0)
         f = memory.cache(
-            self.foo, cache_validation_callback=expires_after(seconds=0.3), ignore=["d"]
+            self.foo,
+            cache_validation_callback=expires_after(seconds=0.25),
+            ignore=["d"],
         )
 
-        d1, d2, d3 = {"run": False}, {"run": False}, {"run": False}
-        assert f(2, d1) == 4
-        assert f(2, d2) == 4
-        time.sleep(0.5)
-        assert f(2, d3) == 4
-
-        assert d1["run"]
-        assert not d2["run"]
-        assert d3["run"]
+        # A cache hit must not extend the lifetime of the original entry.
+        for elapsed, should_run in [
+            (0, True),
+            (0.125, False),
+            (0.25, True),
+            (0.375, False),
+        ]:
+            now = 1000.0 + elapsed
+            d = {"run": False}
+            assert f(2, d) == 4
+            assert d["run"] is should_run
 
 
 class TestMemorizedFunc:
