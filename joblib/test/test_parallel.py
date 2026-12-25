@@ -2402,6 +2402,30 @@ def test_loky_workers_after_changing_directory(tmp_path, monkeypatch):
         get_reusable_executor(reuse=True).shutdown()
 
 
+@pytest.mark.thread_unsafe  # changes the process-wide working directory
+@with_multiprocessing
+@skipif(sys.platform == "win32", reason="cannot delete the working directory")
+def test_loky_workers_after_replacing_directory(tmp_path, monkeypatch):
+    get_reusable_executor(reuse=True).shutdown()
+    parallel = Parallel(n_jobs=2, backend="loky")
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    try:
+        assert parallel(delayed(os.getcwd)() for _ in range(2)) == [os.getcwd()] * 2
+
+        # The workers stay usable while the caller is in the deleted directory.
+        work_dir.rmdir()
+        assert parallel(delayed(abs)(-i) for i in range(2)) == [0, 1]
+
+        # Same path, but the workers are still in the deleted directory.
+        work_dir.mkdir()
+        monkeypatch.chdir(work_dir)
+        assert parallel(delayed(os.getcwd)() for _ in range(2)) == [os.getcwd()] * 2
+    finally:
+        get_reusable_executor(reuse=True).shutdown()
+
+
 def _set_initialized(status):
     status[os.getpid()] = "initialized"
 
