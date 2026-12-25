@@ -1243,6 +1243,10 @@ class Parallel(Logger):
         active_backend, context_config = _get_active_backend(
             prefer=prefer, require=require, verbose=verbose
         )
+        if backend is not None and backend is not default_parallel_config["backend"]:
+            # The active backend is not used, so ignore the n_jobs=1 that comes
+            # with it when prefer or require make it fall back to threads.
+            context_config = getattr(_backend, "config", default_parallel_config)
 
         nesting_level = active_backend.nesting_level
 

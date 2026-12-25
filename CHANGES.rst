@@ -8,6 +8,11 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Fix ``Parallel`` dropping the ``n_jobs`` of ``parallel_config`` when an explicit
+  thread-based ``backend`` is combined with ``prefer="threads"`` or
+  ``require="sharedmem"``.
+  https://github.com/joblib/joblib/issues/1996
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967
