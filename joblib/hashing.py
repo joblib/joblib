@@ -46,6 +46,19 @@ class _MyHash(object):
         self.args = args
 
 
+class _HashedDtype(object):
+    """Class used to record a numpy dtype in the hash stream.
+
+    It holds the dtype serialized by an isolated ``pickle.dumps`` call, so
+    that the dtype never enters the Hasher's memo, and gives those bytes a
+    type of their own, so that ordinary user data cannot be serialized to
+    the same stream as a dtype.
+    """
+
+    def __init__(self, dtype_bytes):
+        self.dtype_bytes = dtype_bytes
+
+
 class Hasher(Pickler):
     """A subclass of pickler, to do cryptographic hashing, rather than
     pickling. This is used to produce a unique hash of the given
@@ -262,15 +275,17 @@ class NumpyHasher(Hasher):
             # To prevent memoization from interfering with hashing, we isolate
             # the serialization (and thus the pickle memoization) of each dtype
             # using each time a different ``pickle.dumps`` call unrelated to
-            # the current Hasher instance. The resulting bytes are wrapped in a
-            # fresh tuple, so the dtype object itself never enters this
-            # Hasher's memo, and that tuple is then saved through the regular
-            # pickle stream like any other object. Writing it to the stream
-            # (rather than feeding the bytes directly to ``self._hash``)
-            # records the dtype's position, so that e.g. ``[dtype, arr]`` and
-            # ``[arr, dtype]`` can't hash the same when ``arr``'s raw bytes
-            # match the dtype's contribution.
-            obj = ("_HASHED_DTYPE", pickle.dumps(obj))
+            # the current Hasher instance. The resulting bytes are wrapped in
+            # a fresh ``_HashedDtype``, so the dtype object itself never
+            # enters this Hasher's memo, and that wrapper is then saved
+            # through the regular pickle stream like any other object.
+            # Writing it to the stream (rather than feeding the bytes
+            # directly to ``self._hash``) records the dtype's position, so
+            # that e.g. ``[dtype, arr]`` and ``[arr, dtype]`` can't hash the
+            # same when ``arr``'s raw bytes match the dtype's contribution.
+            # The wrapper has a type of its own so that no plain tuple or
+            # string of user data can produce the same stream as a dtype.
+            obj = _HashedDtype(pickle.dumps(obj))
         Hasher.save(self, obj)
 
 

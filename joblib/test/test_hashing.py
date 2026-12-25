@@ -411,6 +411,17 @@ def test_numpy_dtype_position_is_hashed():
     assert hash([dt, a]) != hash([a, dt])
 
 
+@with_numpy
+def test_numpy_dtype_not_aliased_by_user_data():
+    # The internal representation of a dtype must not be reachable from
+    # ordinary user data, e.g. a tuple or a string holding its pickle.
+    dt = np.dtype("u1")
+    dt_pickle = pickle.dumps(dt)
+    assert hash(dt) != hash(("_HASHED_DTYPE", dt_pickle))
+    assert hash(dt) != hash(b"_HASHED_DTYPE" + dt_pickle)
+    assert hash(dt) != hash(dt_pickle)
+
+
 def _generate_seeded_random_values():
     rng = random.Random(42)
     return [rng.random() for _ in range(5)]
