@@ -1970,6 +1970,21 @@ def test_backend_hinting_and_constraints(context):
         assert p.n_jobs == 3
 
 
+@parametrize("context", [parallel_config, parallel_backend])
+@parametrize("hint", [{"prefer": "threads"}, {"require": "sharedmem"}])
+def test_explicit_backend_with_hint_keeps_context_n_jobs(context, hint):
+    # Non-regression test for https://github.com/joblib/joblib/issues/1996
+    with context("loky", n_jobs=2):
+        p = Parallel(backend="threading", **hint)
+        assert type(p._backend) is ThreadingBackend
+        assert p.n_jobs == 2
+
+    with parallel_config(n_jobs=2):
+        p = Parallel(backend="threading", **hint)
+        assert type(p._backend) is ThreadingBackend
+        assert p.n_jobs == 2
+
+
 @parametrize("n_jobs", [1, 2])
 @parametrize("prefer", [None, "processes", "threads"])
 def test_backend_hinting_always_running(n_jobs, prefer):
