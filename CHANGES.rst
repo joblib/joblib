@@ -56,6 +56,13 @@ In Development
   and returns its output with empty metadata.
   https://github.com/joblib/joblib/issues/1876
 
+- Fix ``joblib.hash`` giving the same hash to some containers that differ only
+  in the position of a NumPy dtype, e.g. ``[dtype, array]`` and
+  ``[array, dtype]``, which made ``Memory`` reuse the wrong cached result.
+  Hashes of objects containing NumPy arrays or dtypes change, so existing
+  ``Memory`` cache entries for them are recomputed.
+  https://github.com/joblib/joblib/pull/1925
+
 - Fix the ``ensure_native_byte_order`` parameter of ``numpy_pickle.load``
   to apply correctly to structured NumPy arrays.
   https://github.com/joblib/joblib/pull/1895
