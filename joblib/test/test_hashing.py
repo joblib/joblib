@@ -11,9 +11,11 @@ import gc
 import hashlib
 import io
 import itertools
+import os
 import pickle
 import platform
 import random
+import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -351,6 +353,41 @@ def test_set_decimal_hash():
     )
 
 
+@parametrize("container", [dict, collections.OrderedDict])
+def test_partially_ordered_dict_keys_hash_is_order_independent(container):
+    # sorted() does not raise on sets compared by inclusion, but leaves
+    # incomparable ones in their input order.
+    keys = [frozenset([name]) for name in ("alpha", "beta", "gamma", "delta")]
+    forward = container((key, 0) for key in keys)
+    backward = container((key, 0) for key in keys[::-1])
+    assert hash(forward) == hash(backward)
+
+
+@parametrize(
+    "expression",
+    [
+        "{frozenset([n]) for n in ('alpha', 'beta', 'gamma', 'delta')}",
+        "{(frozenset([n]), 0) for n in ('alpha', 'beta', 'gamma', 'delta')}",
+    ],
+)
+def test_partially_ordered_set_hash_is_stable_across_processes(expression):
+    # The iteration order of these sets depends on PYTHONHASHSEED, and sorted()
+    # keeps it for elements which cannot be compared.
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+    code = f"import joblib; print(joblib.hash({expression}))"
+    env = dict(os.environ, PYTHONPATH=repo_root)
+    hashes = {
+        subprocess.check_output(
+            [sys.executable, "-c", code],
+            cwd=repo_root,
+            env=dict(env, PYTHONHASHSEED=str(seed)),
+            timeout=60,
+        )
+        for seed in range(6)
+    }
+    assert len(hashes) == 1
+
+
 def test_string():
     # Test that we obtain the same hash for object owning several strings,
     # whatever the past of these strings (which are immutable in Python)
@@ -535,3 +572,14 @@ def test_wrong_hash_name():
     with raises(ValueError, match=msg):
         data = {"foo": "bar"}
         hash(data, hash_name="invalid")
+
+
+def test_hash_nested_frozensets_does_not_grow_exponentially():
+    # Guard against quadratic/exponential re-hashing of nested elements.
+    value = frozenset()
+    for depth in range(30):
+        value = frozenset([value, frozenset([("x", depth)])])
+
+    start = time.perf_counter()
+    hash(value)
+    assert time.perf_counter() - start < 5
