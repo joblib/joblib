@@ -10,6 +10,7 @@ import collections
 import inspect
 import os
 import re
+import types
 import warnings
 
 from .hashing import hash
@@ -176,6 +177,109 @@ def _function_called_str(function_name, args, kwargs):
     return template_str.format(function_name, args_str, kwargs_str)
 
 
+_SIGNATURE_OVERRIDE_ATTRS = frozenset(
+    ("__signature__", "__wrapped__", "_partialmethod", "__text_signature__")
+)
+
+
+def _filter_args_fast(func, ignore_lst, args, kwargs):
+    """Fast path for plain Python functions and bound methods via __code__."""
+    if type(func) is types.FunctionType:
+        is_method = False
+        raw_fn = func
+    else:
+        is_method = True
+        raw_fn = func.__func__
+        if type(raw_fn) is not types.FunctionType:
+            return None
+
+    if type(kwargs) is not dict:
+        return None
+
+    raw_dict = raw_fn.__dict__
+    if raw_dict and not raw_dict.keys().isdisjoint(_SIGNATURE_OVERRIDE_ATTRS):
+        return None
+
+    code = raw_fn.__code__
+    argcount = code.co_argcount
+    if is_method and argcount == 0:
+        return None
+
+    offset = 1 if is_method else 0
+    len_args = len(args)
+    flags = code.co_flags
+    has_varargs = bool(flags & inspect.CO_VARARGS)
+    if len_args + offset > argcount and not has_varargs:
+        return None
+
+    kwonlyargcount = code.co_kwonlyargcount
+    has_varkw = bool(flags & inspect.CO_VARKEYWORDS)
+    varnames = code.co_varnames
+    defaults = raw_fn.__defaults__
+    first_default = argcount - len(defaults) if defaults else argcount
+    if first_default < 0:
+        return None
+    posonly = code.co_posonlyargcount
+    if is_method and posonly < 1:
+        posonly = 1
+
+    arg_dict = {}
+    if is_method:
+        arg_dict[varnames[0]] = func.__self__
+
+    has_kwargs = bool(kwargs)
+    matched_kwargs = 0
+    for i in range(offset, argcount):
+        arg_name = varnames[i]
+        arg_idx = i - offset
+        if arg_idx < len_args:
+            if has_kwargs and i >= posonly and arg_name in kwargs:
+                return None
+            arg_dict[arg_name] = args[arg_idx]
+        elif has_kwargs and i >= posonly and arg_name in kwargs:
+            arg_dict[arg_name] = kwargs[arg_name]
+            matched_kwargs += 1
+        elif i >= first_default:
+            arg_dict[arg_name] = defaults[i - first_default]
+        else:
+            return None
+
+    if has_varargs:
+        n_pos = argcount - offset
+        arg_dict["*"] = list(args[n_pos:]) if len_args > n_pos else []
+
+    if kwonlyargcount:
+        kwdefaults = raw_fn.__kwdefaults__
+        for i in range(argcount, argcount + kwonlyargcount):
+            arg_name = varnames[i]
+            if has_kwargs and arg_name in kwargs:
+                arg_dict[arg_name] = kwargs[arg_name]
+                matched_kwargs += 1
+            elif kwdefaults is not None and arg_name in kwdefaults:
+                arg_dict[arg_name] = kwdefaults[arg_name]
+            else:
+                return None
+
+    if has_kwargs and matched_kwargs < len(kwargs):
+        if not has_varkw:
+            return None
+        named_args = set(varnames[posonly : argcount + kwonlyargcount])
+        arg_dict["**"] = {k: v for k, v in kwargs.items() if k not in named_args}
+    elif has_varkw:
+        arg_dict["**"] = {}
+
+    if type(ignore_lst) not in (list, tuple, set, frozenset):
+        return None
+    if ignore_lst:
+        for item in ignore_lst:
+            if item in arg_dict:
+                arg_dict.pop(item)
+            else:
+                return None
+
+    return arg_dict
+
+
 def filter_args(func, ignore_lst, args=(), kwargs=dict()):
     """Filters the given args and kwargs using a list of arguments to
     ignore, and a function specification.
@@ -197,7 +301,8 @@ def filter_args(func, ignore_lst, args=(), kwargs=dict()):
     filtered_args: list
         List of filtered positional and keyword arguments.
     """
-    args = list(args)
+    if type(args) not in (tuple, list):
+        args = list(args)
     if isinstance(ignore_lst, str):
         # Catch a common mistake
         raise ValueError(
@@ -205,13 +310,19 @@ def filter_args(func, ignore_lst, args=(), kwargs=dict()):
             f"{ignore_lst} (type {type(ignore_lst)}) was given"
         )
     # Special case for functools.partial objects
-    if not inspect.ismethod(func) and not inspect.isfunction(func):
+    if type(func) not in (types.FunctionType, types.MethodType):
         if ignore_lst:
             warnings.warn(
                 f"Cannot inspect object {func}, ignore list will not work.",
                 stacklevel=2,
             )
-        return {"*": args, "**": kwargs}
+        return {"*": list(args), "**": kwargs}
+
+    arg_dict = _filter_args_fast(func, ignore_lst, args, kwargs)
+    if arg_dict is not None:
+        return arg_dict
+
+    args = list(args)
     arg_sig = inspect.signature(func)
     arg_names = []
     arg_kwonlyargs = []
