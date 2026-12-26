@@ -17,6 +17,15 @@ import types
 Pickler = pickle._Pickler
 
 
+def _is_strictly_increasing(sequence):
+    """Check that sorting has determined a unique order of the sequence.
+
+    ``sorted`` does not fail on partially ordered objects, such as sets
+    compared by inclusion, but its result then depends on the input order.
+    """
+    return all(a < b for a, b in zip(sequence, sequence[1:]))
+
+
 class _ConsistentSet(object):
     """Class used to ensure the hash of Sets is preserved
     whatever the order of its items.
@@ -33,6 +42,10 @@ class _ConsistentSet(object):
             # This fails on python 3 when elements are unorderable
             # but we keep it in a try as it's faster.
             self._sequence = sorted(set_sequence)
+            if not _is_strictly_increasing(self._sequence):
+                # Keep only the digests, as below: pickling the elements a
+                # second time would be exponential for nested sets.
+                self._sequence = sorted(hash(e) for e in set_sequence)
         except (TypeError, decimal.InvalidOperation):
             # If elements are unorderable, sorting them using their hash.
             # This is slower but works in any case.
@@ -134,7 +147,10 @@ class Hasher(Pickler):
             # consistent and orderable.
             # This fails on python 3 when keys are unorderable
             # but we keep it in a try as it's faster.
-            Pickler._batch_setitems(self, iter(sorted(items)), *args)
+            sorted_items = sorted(items)
+            if not _is_strictly_increasing([key for key, _ in sorted_items]):
+                sorted_items.sort(key=lambda item: hash(item[0]))
+            Pickler._batch_setitems(self, iter(sorted_items), *args)
         except TypeError:
             # If keys are unorderable, sorting them using their hash. This is
             # slower but works in any case.

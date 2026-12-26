@@ -8,6 +8,14 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Make ``joblib.hash`` independent of the iteration order for sets and
+  dictionary keys which are only partially ordered, such as a set of
+  frozensets. Previously, ``Memory`` could miss the cache across Python
+  processes for such sets (whose iteration order depends on
+  ``PYTHONHASHSEED``), and equal dicts built in different insertion orders
+  hashed differently. Cached results for arguments containing such values are
+  recomputed once.
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967
