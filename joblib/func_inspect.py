@@ -178,7 +178,13 @@ def _function_called_str(function_name, args, kwargs):
 
 
 _SIGNATURE_OVERRIDE_ATTRS = frozenset(
-    ("__signature__", "__wrapped__", "_partialmethod", "__text_signature__")
+    (
+        "__signature__",
+        "__wrapped__",
+        "_partialmethod",
+        "__partialmethod__",
+        "__text_signature__",
+    )
 )
 
 
