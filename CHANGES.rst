@@ -8,6 +8,10 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Fast-path ``func_inspect.filter_args`` for plain Python functions and bound
+  methods directly from ``__code__``, bypassing ``inspect.signature`` overhead.
+  https://github.com/joblib/joblib/pull/2000
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967

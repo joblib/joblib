@@ -7,7 +7,11 @@ Test the func_inspect module.
 # License: BSD Style, 3 clauses.
 
 import functools
+import inspect
+import random
+import types
 
+import joblib.func_inspect as func_inspect_module
 from joblib.func_inspect import (
     _clean_win_chars,
     filter_args,
@@ -413,3 +417,242 @@ def test_func_code_consistency_without_source():
 
     codes = Parallel(n_jobs=2)(delayed(_get_code_no_source)() for _ in range(5))
     assert set(codes) == {_get_code_no_source()}
+
+
+def build_signature_oracle(func, ignore_lst, args, kwargs):
+    """Independent inspect.signature().bind() oracle for filter_args."""
+    sig = inspect.signature(func)
+    bound = sig.bind(*args, **kwargs)
+    bound.apply_defaults()
+    result = {}
+    if inspect.ismethod(func):
+        self_name = next(iter(inspect.signature(func.__func__).parameters))
+        result[self_name] = func.__self__
+    for name, param in sig.parameters.items():
+        if param.kind is inspect.Parameter.VAR_POSITIONAL:
+            result["*"] = list(bound.arguments[name])
+        elif param.kind is inspect.Parameter.VAR_KEYWORD:
+            result["**"] = dict(bound.arguments[name])
+        else:
+            if name not in bound.arguments:
+                raise TypeError(f"missing required argument: {name}")
+            result[name] = bound.arguments[name]
+    for item in ignore_lst:
+        if item not in result:
+            raise ValueError(f"missing ignore item: {item}")
+        result.pop(item)
+    return result
+
+
+def test_filter_args_bypasses_signature_and_get_func_name_on_fast_path(monkeypatch):
+    def fail_signature(*_args, **_kwargs):
+        raise AssertionError("inspect.signature must not run on filter_args fast path")
+
+    def fail_get_func_name(*_args, **_kwargs):
+        raise AssertionError("get_func_name must not run on filter_args fast path")
+
+    monkeypatch.setattr(func_inspect_module.inspect, "signature", fail_signature)
+    monkeypatch.setattr(func_inspect_module, "get_func_name", fail_get_func_name)
+
+    def tagged(x, y=1):
+        return x + y
+
+    tagged.custom_tag = "fast"
+
+    class Sample:
+        def method(self, a, /, b=2, *, c=3, **kw):
+            pass
+
+        @classmethod
+        def cls_method(cls, x, y=4):
+            pass
+
+        @staticmethod
+        def static_method(x, y=5):
+            pass
+
+    sample = Sample()
+    caller_args = [1, 2, 3]
+
+    plain_result = filter_args(
+        h, ["y"], (val for val in [10, 20, 30]), {"z": 40, "extra": 50}
+    )
+    tagged_result = filter_args(tagged, ("y",), (5,))
+    varargs_result = filter_args(k, set(), caller_args, {"a": 1})
+    varargs_result["*"].append(99)
+    method_result = filter_args(
+        sample.method, frozenset(["c"]), (1,), {"b": 9, "self": "kw"}
+    )
+    classmethod_result = filter_args(Sample.cls_method, [], (7,))
+    staticmethod_result = filter_args(Sample.static_method, [], (8,))
+    posonly_result = filter_args(n, [], (), {"x": 42})
+
+    assert plain_result == {"x": 10, "z": 40, "*": [30], "**": {"extra": 50}}
+    assert tagged_result == {"x": 5}
+    assert caller_args == [1, 2, 3], "caller args list must not be aliased"
+    assert method_result == {"self": sample, "a": 1, "b": 9, "**": {"self": "kw"}}
+    assert classmethod_result == {"cls": Sample, "x": 7, "y": 4}
+    assert staticmethod_result == {"x": 8, "y": 5}
+    assert posonly_result == {"x": 0, "**": {"x": 42}}
+
+
+def test_filter_args_falls_back_for_wrapped_custom_signature_and_special_methods():
+    @functools.wraps(f)
+    def wrapped_f(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    def custom_sig_fn(a):
+        return a
+
+    custom_sig_fn.__signature__ = inspect.Signature(
+        [
+            inspect.Parameter(
+                "renamed", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=7
+            )
+        ]
+    )
+
+    def text_sig_fn(a):
+        return a
+
+    text_sig_fn.__text_signature__ = "(renamed=9)"
+
+    def oversized_defaults_fn(a):
+        return a
+
+    oversized_defaults_fn.__defaults__ = (10, 20, 30)
+
+    class SpecialMethods:
+        def method(self, x, y=0):
+            return x + y
+
+        pm = functools.partialmethod(method, y=5)
+
+        def only_varargs(*args):
+            return args
+
+    special = SpecialMethods()
+    partial_method = types.MethodType(functools.partial(h, 1), special)
+
+    wrapped_result = filter_args(wrapped_f, ["y"], (10,))
+    custom_result = filter_args(custom_sig_fn, [], ())
+    text_sig_result = filter_args(text_sig_fn, [], ())
+    oversized_result = filter_args(oversized_defaults_fn, [], ())
+    partialmethod_result = filter_args(SpecialMethods.pm, [], (special, 3))
+    varargs_method_result = filter_args(special.only_varargs, [], (1, 2))
+    partial_method_result = filter_args(partial_method, [], (2,))
+    mapping_kwargs_result = filter_args(f, [], (1,), types.MappingProxyType({"y": 6}))
+    gen_ignore_result = filter_args(f, (name for name in ["y"]), (1,))
+
+    assert wrapped_result == {"x": 10}
+    assert custom_result == {"renamed": 7}
+    assert text_sig_result == {"renamed": 9}
+    assert oversized_result == {"a": 10}
+    assert partialmethod_result == {"self": special, "x": 3, "y": 5}
+    assert varargs_method_result == {"args": special, "*": [1, 2]}
+    assert partial_method_result == {"y": special, "*": [2], "z": 1, "**": {}}
+    assert mapping_kwargs_result == {"x": 1, "y": 6}
+    assert gen_ignore_result == {"x": 1}
+
+
+def test_filter_args_missing_kwonly_and_generator_error_paths():
+    with raises(ValueError, match="Wrong number of arguments"):
+        filter_args(m1, [], (1,), {})
+
+    with raises(ValueError, match="Wrong number of arguments"):
+        filter_args(m2, [], (1,), {})
+
+    with raises(ValueError, match="Ignore list: argument 'x' is not defined"):
+        filter_args(f, (name for name in ["x", "x"]), (val for val in [1]), {})
+
+    with raises(TypeError):
+        filter_args(f, None, (1,), {})
+
+    with raises(ValueError, match="Wrong number of arguments"):
+        filter_args(f, 123, (), {})
+
+    def posonly_only(a=0, /):
+        return a
+
+    with raises(ValueError, match="Too many keyword arguments"):
+        filter_args(posonly_only, [], (), {"a": 1})
+
+    obj = Klass()
+    with raises(ValueError, match="Too many keyword arguments"):
+        filter_args(obj.f, [], (1,), {"self": obj})
+
+
+def test_filter_args_matches_signature_oracle_on_seeded_random_callables():
+    rng = random.Random(20261227)
+
+    for trial in range(120):
+        posonly_n = rng.randint(0, 2)
+        poskw_n = rng.randint(0, 3)
+        pos_def_n = rng.randint(0, posonly_n + poskw_n)
+        has_varargs = rng.choice([False, True])
+        kwonly_n = rng.randint(0, 2)
+        kw_def_mask = rng.randint(0, (1 << kwonly_n) - 1)
+        has_varkw = rng.choice([False, True])
+        as_method = rng.choice([False, True])
+
+        parts = ["self"] if as_method else []
+        idx = 0
+        for pos_i in range(posonly_n):
+            param = f"p{idx}"
+            if pos_i >= posonly_n + poskw_n - pos_def_n:
+                param += f"={idx + 100}"
+            parts.append(param)
+            idx += 1
+        if posonly_n > 0:
+            parts.append("/")
+        for kw_i in range(poskw_n):
+            param = f"p{idx}"
+            if posonly_n + kw_i >= posonly_n + poskw_n - pos_def_n:
+                param += f"={idx + 100}"
+            parts.append(param)
+            idx += 1
+        if has_varargs:
+            parts.append("*vargs")
+        elif kwonly_n > 0:
+            parts.append("*")
+        for k_i in range(kwonly_n):
+            param = f"k{k_i}"
+            if kw_def_mask & (1 << k_i):
+                param += f"={k_i + 200}"
+            parts.append(param)
+        if has_varkw:
+            parts.append("**vkw")
+
+        ns = {}
+        if as_method:
+            exec(f"class Generated:\n    def m({', '.join(parts)}): pass\n", ns)
+            func = ns["Generated"]().m
+        else:
+            exec(f"def generated({', '.join(parts)}): pass\n", ns)
+            func = ns["generated"]
+
+        args = tuple(range(rng.randint(0, posonly_n + poskw_n + 2)))
+        kw_pool = (
+            [f"p{i}" for i in range(posonly_n + poskw_n)]
+            + [f"k{i}" for i in range(kwonly_n)]
+            + ["extra", "self"]
+        )
+        sample_n = rng.randint(0, min(4, len(kw_pool)))
+        kwargs = {k: i for i, k in enumerate(rng.sample(kw_pool, sample_n))}
+        ignore = rng.sample(
+            ["self", "p0", "k0", "*", "**", "missing"], rng.choice([0, 0, 1])
+        )
+
+        oracle_error = None
+        oracle_result = None
+        try:
+            oracle_result = build_signature_oracle(func, ignore, args, kwargs)
+        except (TypeError, ValueError) as exc:
+            oracle_error = exc
+
+        if oracle_error is not None:
+            with raises(ValueError):
+                filter_args(func, ignore, args, kwargs)
+        else:
+            actual_result = filter_args(func, ignore, args, kwargs)
+            assert actual_result == oracle_result, f"trial {trial}: mismatch"
