@@ -665,6 +665,14 @@ class MemorizedFunc(Logger):
         func_code_h = hash(getattr(self.func, "__code__", None))
         return id(self.func), hash(self.func), func_code_h
 
+    def _func_hash_key(self):
+        """Return a per-backend cache key for `_FUNCTION_HASHES`."""
+        return (
+            type(self.store_backend),
+            getattr(self.store_backend, "location", None),
+            self.func_id,
+        )
+
     def _write_func_code(self, func_code, first_line):
         """Write the function code and the filename to a file."""
         # We store the first line because the filename and the function
@@ -684,7 +692,10 @@ class MemorizedFunc(Logger):
             # objects, as it ends up being too fragile
             func_hash = self._hash_func()
             try:
-                _FUNCTION_HASHES[self.func] = func_hash
+                backend_hashes = _FUNCTION_HASHES.get(self.func)
+                if backend_hashes is None:
+                    backend_hashes = _FUNCTION_HASHES.setdefault(self.func, {})
+                backend_hashes[self._func_hash_key()] = func_hash
             except TypeError:
                 # Some callable are not hashable
                 pass
@@ -699,7 +710,12 @@ class MemorizedFunc(Logger):
         # also renders us robust to variations of the files when the
         # in-memory version of the code does not vary
         try:
-            func_hash = _FUNCTION_HASHES.get(self.func)
+            backend_hashes = _FUNCTION_HASHES.get(self.func)
+            func_hash = (
+                backend_hashes.get(self._func_hash_key())
+                if backend_hashes is not None
+                else None
+            )
             # We use as an identifier the id of the function and its
             # hash. This is more likely to falsely change than have hash
             # collisions, thus we are on the safe side.
