@@ -1902,3 +1902,30 @@ class TestAutoGitignore:
 
         assert gitignore_file.exists()
         assert gitignore_file.read_text() == existing_content
+
+
+def test_function_hashes_isolated_across_memory_locations(tmp_path):
+    """Cached function code hashes must be scoped per Memory location."""
+    d1 = tmp_path / "cache1"
+    d2 = tmp_path / "cache2"
+
+    def fn(x):
+        return x + 1
+
+    assert Memory(d2, verbose=0).cache(fn)(10) == 11
+
+    # Simulate a fresh process where fn's implementation has changed
+    _FUNCTION_HASHES.clear()
+
+    def fn(x):
+        return x + 2
+
+    # Warm d1 first; this must not bypass func_code.py validation for d2
+    assert Memory(d1, verbose=0).cache(fn)(10) == 12
+    assert Memory(d2, verbose=0).cache(fn)(10) == 12
+
+    # Fresh d3 must still write its own func_code.py
+    d3 = tmp_path / "cache3"
+    g3 = Memory(d3, verbose=0).cache(fn)
+    assert g3(10) == 12
+    assert (Path(g3.store_backend.location) / g3.func_id / "func_code.py").exists()
