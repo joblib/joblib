@@ -375,7 +375,9 @@ class DaskDistributedBackend(AutoBatchingMixin, ParallelBackendBase):
             # we are in a worker. Secede to avoid deadlock.
             secede()
 
-        yield
-
-        if hasattr(thread_state, "execution_state"):
-            rejoin()
+        try:
+            yield
+        finally:
+            # A nested call can time out or raise before retrieval completes.
+            if hasattr(thread_state, "execution_state"):
+                rejoin()

@@ -1,5 +1,6 @@
 from __future__ import absolute_import, division, print_function
 
+import multiprocessing
 import os
 import warnings
 from random import random
@@ -87,6 +88,18 @@ def test_simple(loop):
 
                 seq = Parallel()(delayed(inc)(i) for i in range(10))
                 assert seq == [inc(i) for i in range(10)]
+
+
+def test_nested_parallel_after_timeout():
+    # Both calls must run on the same worker thread (gh-1425).
+    def run_nested():
+        with parallel_config(backend="dask", client=get_client()):
+            with pytest.raises(multiprocessing.TimeoutError):
+                Parallel(timeout=0.05)([delayed(sleep)(0.5)])
+            return Parallel()([delayed(inc)(1)])
+
+    with Client(n_workers=1, threads_per_worker=2, processes=False) as client:
+        assert client.submit(run_nested).result(timeout=10) == [2]
 
 
 def test_dask_backend_uses_autobatching(loop):
