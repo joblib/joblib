@@ -176,6 +176,47 @@ return value is loaded from the disk using memmapping::
 
     >>> del res
 
+Memory layout
+~~~~~~~~~~~~~
+
+By default, hashing is memory-layout aware. For instance, an array stored in C order has
+a different hash than the same array stored in Fortran order.
+More generally, arrays having the same content but different strides have different
+hashes::
+
+    >>> a = np.arange(12)[::2]
+    >>> b = 2 * np.arange(6)
+    >>> a.strides, b.strides
+    ((16,), (8,))
+    >>> sum = memory.cache(np.sum, verbose=1)
+    >>> sum(a)
+    ________________________________________________________________________________
+    [Memory] Calling numpy.sum...
+    sum(array([ 0,  2,  4,  6,  8, 10]))
+    ______________________________________________________________sum - 0.0s, 0.0min
+    np.int64(30)
+    >>> sum(b)
+    ________________________________________________________________________________
+    [Memory] Calling numpy.sum...
+    sum(array([ 0,  2,  4,  6,  8, 10]))
+    ______________________________________________________________sum - 0.0s, 0.0min
+    np.int64(30)
+
+If the memory layout does not matter for your function, it is possible to cache it using
+the argument ``coerce_mlayout=True``. That way, arrays having the same content but
+different strides will share the same hash::
+
+    >>> sum = memory.cache(np.sum, verbose=1, coerce_mlayout=True)
+    >>> sum.clear()
+    >>> sum(a)
+    ________________________________________________________________________________
+    [Memory] Calling numpy.sum...
+    sum(array([ 0,  2,  4,  6,  8, 10]))
+    ______________________________________________________________sum - 0.0s, 0.0min
+    np.int64(30)
+    >>> sum(b)
+    np.int64(30)
+
 .. note::
 
    If the memory mapping mode used was 'r', as in the above example, the
