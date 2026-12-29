@@ -211,6 +211,15 @@ class NumpyHasher(Hasher):
         """
         if isinstance(obj, self.np.ndarray):
             if obj.dtype.hasobject:
+                if self.coerce_mlayout:
+                    # Make obj contiguous to obtain a hash independent from memory
+                    # layout. np.ascontiguousarray creates an array with ndim > 0,
+                    # so we have to be careful.
+                    return Hasher.save(
+                        self, self.np.ascontiguousarray(obj) if obj.ndim else obj
+                    )
+                # By default pickling ignore strides and just saves contiguous flags
+                Hasher.save(self, _MyHash(obj.strides))
                 return Hasher.save(self, obj)
 
             # We store the class, to be able to distinguish between
