@@ -1701,6 +1701,20 @@ class TestCacheValidationCallback:
             time.sleep(delay)
         return x * 2
 
+    def test_cache_hit_without_callback_skips_metadata(self, tmp_path, monkeypatch):
+        def fail_if_called(call_id):
+            pytest.fail("Cache validation should not read unused metadata")
+
+        memory = Memory(location=tmp_path, verbose=0)
+        cached = memory.cache(self.foo, ignore=["d"])
+        assert cached(2, {}) == 4
+
+        monkeypatch.setattr(cached.store_backend, "get_metadata", fail_if_called)
+        assert cached.check_call_in_cache(2, {})
+        state = {}
+        assert cached(2, state) == 4
+        assert not state
+
     def test_invalid_cache_validation_callback(self, tmp_path):
         "Test invalid values for `cache_validation_callback"
         memory = Memory(location=tmp_path, verbose=0)
