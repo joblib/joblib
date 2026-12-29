@@ -481,12 +481,11 @@ class MemorizedFunc(Logger):
         if not self.store_backend.contains_item(call_id):
             return False
 
-        # Call the user defined cache validation callback
+        if self.cache_validation_callback is None:
+            return True
+
         metadata = self.store_backend.get_metadata(call_id)
-        if (
-            self.cache_validation_callback is not None
-            and not self.cache_validation_callback(metadata)
-        ):
+        if not self.cache_validation_callback(metadata):
             self.store_backend.clear_item(call_id)
             return False
 

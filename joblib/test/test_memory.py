@@ -20,6 +20,7 @@ import textwrap
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 import pytest
 
@@ -1700,6 +1701,18 @@ class TestCacheValidationCallback:
         if delay is not None:
             time.sleep(delay)
         return x * 2
+
+    def test_cache_hit_without_callback_skips_metadata(self, tmp_path):
+        memory = Memory(location=tmp_path, verbose=0)
+        cached = memory.cache(self.foo, ignore=["d"])
+        assert cached(2, {}) == 4
+
+        state = {}
+        with mock.patch.object(cached.store_backend, "get_metadata") as get_metadata:
+            assert cached.check_call_in_cache(2, {})
+            assert cached(2, state) == 4
+            get_metadata.assert_not_called()
+        assert not state
 
     def test_invalid_cache_validation_callback(self, tmp_path):
         "Test invalid values for `cache_validation_callback"
