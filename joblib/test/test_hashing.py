@@ -514,8 +514,21 @@ def test_hashes_stay_the_same(to_hash, expected):
 
 
 @with_numpy
-def test_0d_array():
-    hash(np.array(0))
+@parametrize("dtype", ["i4", "f8", "c16", "datetime64[D]"])
+def test_0d_array(dtype):
+    a, b = np.array(1, dtype=dtype), np.array(2, dtype=dtype)
+    assert hash(a) != hash(b)
+    assert hash(np.ma.array(a)) != hash(np.ma.array(b))
+
+
+@with_numpy
+def test_0d_array_cache(tmp_path):
+    @Memory(tmp_path, verbose=0).cache
+    def double(x):
+        return x.item() * 2
+
+    assert double(np.array(1)) == 2
+    assert double(np.array(2)) == 4
 
 
 @with_numpy
