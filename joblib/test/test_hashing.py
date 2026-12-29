@@ -171,7 +171,7 @@ def test_numpy_datetime_array(dtype):
 
 @with_numpy
 @parametrize("coerce_mlayout", [True, False])
-@parametrize("dtype", [np.int32, object])
+@parametrize("dtype", [int, object])
 def test_hash_numpy_noncontiguous(coerce_mlayout, dtype):
     a = np.asarray(np.arange(30, dtype=dtype).reshape((5, 2, 3)), order="F")[:, :1, :]
 
@@ -446,7 +446,7 @@ def test_0d_array():
 
 @with_numpy
 @parametrize("coerce_mlayout", [True, False])
-@parametrize("dtype", [np.int32, object])
+@parametrize("dtype", [int, object])
 def test_0d_and_1d_array_hashing_is_different(coerce_mlayout, dtype):
     def f(x):
         return hash(np.array(x, dtype=dtype), coerce_mlayout=coerce_mlayout)
