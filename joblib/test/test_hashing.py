@@ -535,3 +535,16 @@ def test_wrong_hash_name():
     with raises(ValueError, match=msg):
         data = {"foo": "bar"}
         hash(data, hash_name="invalid")
+
+
+def test_ordered_dict_order_is_hashed():
+    # The order is part of the value of an OrderedDict, unlike that of a dict.
+    ab = collections.OrderedDict([("a", 1), ("b", 2)])
+    ba = collections.OrderedDict([("b", 2), ("a", 1)])
+    assert hash(ab) != hash(ba)
+    assert hash([ab]) != hash([ba])
+    assert hash(ab) == hash(collections.OrderedDict(ab))
+    assert hash({"a": 1, "b": 2}) == hash({"b": 2, "a": 1})
+
+    ab["self"] = ab
+    assert hash(ab) != hash(ba)

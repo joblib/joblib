@@ -7,6 +7,7 @@ hashing of numpy arrays.
 # Copyright (c) 2009 Gael Varoquaux
 # License: BSD Style, 3 clauses.
 
+import collections
 import decimal
 import hashlib
 import io
@@ -148,6 +149,14 @@ class Hasher(Pickler):
 
     dispatch[set] = save_set
     dispatch[frozenset] = save_set
+
+    def save_ordered_dict(self, obj):
+        # _batch_setitems sorts the items, but the order of an OrderedDict is
+        # part of its value, so the order of the keys is hashed too.
+        self.save_reduce(obj=obj, *obj.__reduce_ex__(self.proto))
+        Pickler.save(self, list(obj))
+
+    dispatch[collections.OrderedDict] = save_ordered_dict
 
     def save_code(self, code):
         """Digest the contents of a code object.
