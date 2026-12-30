@@ -221,10 +221,21 @@ class StoreBackendMixin(object):
 
             self._concurrency_safe_write(item, filename, write_func)
         except Exception as e:  # noqa: E722
+            hint = "Possibly a race condition in the creation of the directory."
+            # Windows can report a missing directory when the temporary file
+            # path reaches MAX_PATH, even if the cache directory exists.
+            if (
+                os.name == "nt"
+                and isinstance(e, FileNotFoundError)
+                and isinstance(e.filename, (str, bytes))
+                and len(os.path.abspath(e.filename)) >= 260
+            ):
+                hint = (
+                    "The path may exceed the Windows path limit. "
+                    "Try a shorter cache location."
+                )
             warnings.warn(
-                "Unable to cache to disk. Possibly a race condition in the "
-                f"creation of the directory. Exception: {e}.",
-                CacheWarning,
+                f"Unable to cache to disk. {hint} Exception: {e}.", CacheWarning
             )
 
     def clear_item(self, call_id):
