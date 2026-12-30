@@ -177,3 +177,24 @@ def test_cache_tree_versions(tmpdir):
     assert old_store.load_item((funs[1], args[0])) == conflict_item
     with raises(KeyError):
         old_store.load_item(("not_a_function", args[0]))
+
+
+def test_compress_ignores_mmap_mode(tmp_path):
+    backend = FileSystemStoreBackend()
+    with pytest.warns(UserWarning, match="Option will be ignored"):
+        backend.configure(
+            str(tmp_path), backend_options={"compress": True, "mmap_mode": "r"}
+        )
+
+    assert backend.mmap_mode is None
+
+    call_id = ("func", "a" * 32)
+    payload = [1, 2, 3]
+    backend.dump_item(call_id, payload)
+
+    with warnings.catch_warnings(record=True) as ws:
+        warnings.simplefilter("always")
+        assert backend.load_item(call_id) == payload
+        reloaded = cpickle.loads(cpickle.dumps(backend))
+    assert reloaded.mmap_mode is None
+    assert ws == []
