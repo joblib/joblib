@@ -98,6 +98,24 @@ def test_warning_on_dump_failure(tmp_path):
     assert not list(tmp_path.rglob("output.pkl.*"))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows path length limit")
+@pytest.mark.parametrize("long_path", [True, False])
+def test_cache_warning_for_missing_path(tmp_path, monkeypatch, long_path):
+    backend = FileSystemStoreBackend()
+    backend.configure(str(tmp_path))
+
+    def fail_open(filename, mode):
+        # Simulate a failed temporary file write even with long paths enabled.
+        path = "C:/" + ("folder/" * 38 if long_path else "") + "output.pkl.tmp"
+        raise FileNotFoundError(2, "No such file or directory", path)
+
+    monkeypatch.setattr(backend, "_open_item", fail_open)
+    expected = "shorter cache" if long_path else "race condition"
+    with pytest.warns(CacheWarning, match=expected) as caught:
+        backend.dump_item(("func", "input"), 42)
+    assert "No such file or directory" in str(caught[0].message)
+
+
 def test_warning_on_pickling_error(tmp_path):
     # This is separate from test_warning_on_dump_failure because in the
     # future we will turn this into an exception.
