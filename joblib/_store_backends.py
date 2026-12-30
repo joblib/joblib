@@ -649,6 +649,7 @@ class FileSystemStoreBackend(StoreBackendBase, StoreBackendMixin):
                 "filesystem store. Option will be ignored.",
                 stacklevel=2,
             )
+            mmap_mode = None
 
         self.mmap_mode = mmap_mode
         self.verbose = verbose
