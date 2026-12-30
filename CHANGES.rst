@@ -8,6 +8,10 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Fix a hash collision between ``OrderedDict`` objects that differ only in the
+  order of their keys, which made ``Memory`` return the result cached for the
+  other argument. This invalidates cache entries for ``OrderedDict`` arguments.
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967
