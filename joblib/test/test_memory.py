@@ -1175,6 +1175,28 @@ def test_memory_reduce_size_age_limit(tmpdir):
     assert cache_items == []
 
 
+
+def test_memory_closures_with_different_captured_values(tmpdir):
+    # Two closures from the same factory share a name and source code
+    # but capture different values, so they must not share cache
+    # entries.
+    memory = Memory(location=tmpdir, verbose=0)
+
+    def make_adder(offset):
+        def add(x):
+            return x + offset
+
+        return add
+
+    add_one = memory.cache(make_adder(1))
+    add_hundred = memory.cache(make_adder(100))
+
+    assert add_one(10) == 11
+    assert add_hundred(10) == 110
+    # Each closure still hits its own cache entry afterwards.
+    assert add_one.check_call_in_cache(10)
+    assert add_hundred.check_call_in_cache(10)
+
 def test_memory_clear(tmpdir):
     memory, _, g = _setup_toy_cache(tmpdir)
     memory.clear()
