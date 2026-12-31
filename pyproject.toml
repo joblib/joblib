@@ -74,8 +74,6 @@ Changelog = "https://github.com/joblib/joblib/blob/main/CHANGES.rst"
 [tool.setuptools]
 packages = [
     "joblib",
-    "joblib.test",
-    "joblib.test.data",
     "joblib.externals",
     "joblib.externals.loky",
     "joblib.externals.loky.backend",
