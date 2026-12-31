@@ -91,6 +91,41 @@ def monkeypatch_cached_func_warn(func, monkeypatch_fixture):
 
 ###############################################################################
 # Tests
+def test_memory_explicit_external_snapshot_and_revision(tmp_path):
+    """External source identity needs to be an explicit cache argument."""
+    path = tmp_path / "records.txt"
+    memory = Memory(tmp_path / "cache", verbose=0)
+    calls = []
+
+    @memory.cache
+    def count_records(snapshot, revision):
+        calls.append(revision)
+        return len(snapshot.splitlines())
+
+    path.write_bytes(b"one\n")
+    snapshot_one = path.read_bytes()
+    assert count_records(snapshot_one, 1) == 1
+    assert count_records(snapshot_one, 1) == 1
+    assert calls == [1]
+
+    # Same path, different actual bytes: the cached result must not be used.
+    path.write_bytes(b"one\ntwo\n")
+    snapshot_two = path.read_bytes()
+    assert not count_records.check_call_in_cache(snapshot_two, 2)
+    assert count_records(snapshot_two, 2) == 2
+    assert count_records(snapshot_two, 2) == 2
+
+    # New application revision, identical bytes: explicit re-evaluation.
+    assert not count_records.check_call_in_cache(snapshot_two, 3)
+    assert count_records(snapshot_two, 3) == 2
+    assert calls == [1, 2, 3]
+
+    # The snapshot is independent of subsequent source changes or deletion.
+    path.unlink()
+    assert count_records(snapshot_one, 1) == 1
+    assert calls == [1, 2, 3]
+
+
 def test_memory_integration(tmpdir):
     """Simple test of memory lazy evaluation."""
     accumulator = list()

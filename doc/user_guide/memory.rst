@@ -484,6 +484,55 @@ list::
     >>> # my_func was not reevaluated
 
 
+Explicit snapshots of external dependencies
+-------------------------------------------
+
+When a cached calculation reads mutable external data, a path or database key
+alone may not identify all its inputs. A time-based validation callback allows
+a cached value to expire, but does not identify which exact data revision was
+used. For exact results, acquire a consistent snapshot before calling the
+cached function and pass that snapshot as an argument. If the application
+requires a new source revision to be evaluated even when its bytes are
+unchanged, make the revision an explicit argument too.
+
+For example, the following function counts records in an immutable file
+snapshot. A changed snapshot at the same path produces a new cache entry::
+
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     path = Path(directory) / "records.txt"
+    ...     memory = Memory(Path(directory) / "cache", verbose=0)
+    ...
+    ...     @memory.cache
+    ...     def count_records(snapshot, revision):
+    ...         return len(snapshot.splitlines())
+    ...
+    ...     _ = path.write_bytes(b"one\n")
+    ...     snapshot = path.read_bytes()
+    ...     print(count_records(snapshot, 1))
+    ...     print(count_records.check_call_in_cache(snapshot, 1))
+    ...     _ = path.write_bytes(b"one\ntwo\n")
+    ...     snapshot = path.read_bytes()
+    ...     print(count_records.check_call_in_cache(snapshot, 2))
+    ...     print(count_records(snapshot, 2))
+    ...     print(count_records.check_call_in_cache(snapshot, 3))
+    1
+    True
+    False
+    2
+    False
+
+The revision in this example is supplied by the caller; it is not generated
+or validated by joblib. Obtain the snapshot and revision together under the
+source's consistency contract (for example, a database transaction or an
+immutable versioned object). In particular, do not read a revision first and
+then open an independently changing path inside the cached function. Passing
+the exact input instead of a mutable handle avoids that check/use race. The
+cost of reading, storing and hashing snapshots must be weighed against the
+cost of recomputation, and old cache entries can still be removed using
+:meth:`~joblib.Memory.reduce_size`.
+
 Custom cache validation
 -----------------------
 
