@@ -8,6 +8,11 @@ In Development
    This version changes the way functions defined in jupyter notebook are hashed.
    This invalidates existing cache and will automatically clear them in these cases.
 
+- Fix ``Memory`` returning another closure's cached result when two
+  closures from the same factory capture different scalar values.
+  The captured scalar values and scalar defaults are now part of
+  the cache key.
+
 - Keep prefetched batches local to each call to ``Parallel``, so callbacks
   from an interrupted call cannot dispatch batches on a later call.
   https://github.com/joblib/joblib/pull/1967

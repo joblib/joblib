@@ -357,6 +357,17 @@ class AsyncNotMemorizedFunc(NotMemorizedFunc):
 ###############################################################################
 # class `MemorizedFunc`
 ###############################################################################
+
+
+def _is_scalar_value(value):
+    """Whether a captured/default value is safe to put in a cache key."""
+    if value is None or isinstance(value, (bool, int, float, complex, str, bytes)):
+        return True
+    if isinstance(value, (tuple, frozenset)):
+        return all(_is_scalar_value(item) for item in value)
+    return False
+
+
 class MemorizedFunc(Logger):
     """Callable object decorating a function for caching its return value
     each time it is called.
@@ -654,11 +665,66 @@ class MemorizedFunc(Logger):
     # ------------------------------------------------------------------------
 
     def _get_args_id(self, *args, **kwargs):
-        """Return the input parameter hash of a result."""
+        """Return the input parameter hash of a result.
+
+        The hash also covers the values a closure captures and the
+        function's default argument values. Two closures built by the
+        same factory share a function identifier and source code, so
+        without this they would share cache entries even when they
+        capture different values.
+        """
+        filtered_args = filter_args(self.func, self.ignore, args, kwargs)
+        captured = self._captured_values()
+        if captured is None:
+            return hashing.hash(
+                filtered_args,
+                coerce_mmap=self.mmap_mode is not None,
+            )
         return hashing.hash(
-            filter_args(self.func, self.ignore, args, kwargs),
+            (filtered_args, captured),
             coerce_mmap=self.mmap_mode is not None,
         )
+
+    def _captured_values(self):
+        """Scalar values that distinguish closures of the same code.
+
+        Returns None when there is nothing to add, so plain functions
+        keep their existing cache keys. Only immutable scalar values
+        (and tuples/frozensets of them) are included: hashing a mutable
+        captured object such as a list would change the key whenever
+        the object changes, so the cache would never hit. Captured
+        mutable objects therefore keep the previous behaviour.
+        """
+        closure = getattr(self.func, "__closure__", None)
+        defaults = getattr(self.func, "__defaults__", None)
+        kwdefaults = getattr(self.func, "__kwdefaults__", None)
+        captured = []
+        if closure:
+            freevars = self.func.__code__.co_freevars
+            for name, cell in zip(freevars, closure):
+                try:
+                    value = cell.cell_contents
+                except ValueError:
+                    # Empty cell: the variable was deleted in the
+                    # enclosing scope.
+                    continue
+                if _is_scalar_value(value):
+                    captured.append((name, value))
+        scalar_defaults = tuple(
+            value if _is_scalar_value(value) else None for value in (defaults or ())
+        )
+        scalar_kwdefaults = tuple(
+            (name, value)
+            for name, value in sorted((kwdefaults or {}).items())
+            if _is_scalar_value(value)
+        )
+        if (
+            not captured
+            and not any(_is_scalar_value(value) for value in (defaults or ()))
+            and not scalar_kwdefaults
+        ):
+            return None
+        return (tuple(captured), scalar_defaults, scalar_kwdefaults)
 
     def _hash_func(self):
         """Hash a function to key the online cache"""

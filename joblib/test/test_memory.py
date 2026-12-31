@@ -1175,6 +1175,58 @@ def test_memory_reduce_size_age_limit(tmpdir):
     assert cache_items == []
 
 
+def test_memory_closures_with_different_captured_values(tmpdir):
+    # Two closures from the same factory share a name and source code
+    # but capture different values, so they must not share cache
+    # entries.
+    memory = Memory(location=tmpdir, verbose=0)
+
+    def make_adder(offset):
+        def add(x):
+            return x + offset
+
+        return add
+
+    add_one = memory.cache(make_adder(1))
+    add_hundred = memory.cache(make_adder(100))
+
+    assert add_one(10) == 11
+    assert add_hundred(10) == 110
+    # Each closure still hits its own cache entry afterwards.
+    assert add_one.check_call_in_cache(10)
+    assert add_hundred.check_call_in_cache(10)
+
+    # Captured tuples of scalars are part of the key as well.
+    def make_tuple_adder(offsets):
+        def add(x):
+            return x + offsets[0]
+
+        return add
+
+    add_two = memory.cache(make_tuple_adder((2, "two")))
+    add_three = memory.cache(make_tuple_adder((3, "three")))
+
+    assert add_two(10) == 12
+    assert add_three(10) == 13
+
+    # A deleted captured variable leaves an empty closure cell; it is
+    # skipped rather than breaking the cache key.
+    def make_adder_with_deleted_capture():
+        offset = 1
+        unused = 100
+
+        def add(x):
+            return x + offset if x >= 0 else unused  # noqa: F821
+
+        del unused
+        return add
+
+    add_with_deleted = memory.cache(make_adder_with_deleted_capture())
+
+    assert add_with_deleted(10) == 11
+    assert add_with_deleted.check_call_in_cache(10)
+
+
 def test_memory_clear(tmpdir):
     memory, _, g = _setup_toy_cache(tmpdir)
     memory.clear()
