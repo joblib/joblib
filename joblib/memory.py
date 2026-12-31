@@ -358,6 +358,7 @@ class AsyncNotMemorizedFunc(NotMemorizedFunc):
 # class `MemorizedFunc`
 ###############################################################################
 
+
 def _is_scalar_value(value):
     """Whether a captured/default value is safe to put in a cache key."""
     if value is None or isinstance(value, (bool, int, float, complex, str, bytes)):
@@ -710,17 +711,18 @@ class MemorizedFunc(Logger):
                 if _is_scalar_value(value):
                     captured.append((name, value))
         scalar_defaults = tuple(
-            value if _is_scalar_value(value) else None
-            for value in (defaults or ())
+            value if _is_scalar_value(value) else None for value in (defaults or ())
         )
         scalar_kwdefaults = tuple(
             (name, value)
             for name, value in sorted((kwdefaults or {}).items())
             if _is_scalar_value(value)
         )
-        if not captured and not any(
-            _is_scalar_value(value) for value in (defaults or ())
-        ) and not scalar_kwdefaults:
+        if (
+            not captured
+            and not any(_is_scalar_value(value) for value in (defaults or ()))
+            and not scalar_kwdefaults
+        ):
             return None
         return (tuple(captured), scalar_defaults, scalar_kwdefaults)
 
