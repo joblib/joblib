@@ -139,6 +139,7 @@ class ParallelBackendBase(metaclass=ABCMeta):
         "VECLIB_MAXIMUM_THREADS",
         "NUMBA_NUM_THREADS",
         "NUMEXPR_NUM_THREADS",
+        "POLARS_MAX_THREADS",
         # This sets a soft max on loky.cpu_count() in workers:
         "LOKY_MAX_CPU_COUNT",
     ]
