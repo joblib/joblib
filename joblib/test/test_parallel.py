@@ -2136,6 +2136,7 @@ def _run_parallel_sum():
         "VECLIB_MAXIMUM_THREADS",
         "NUMEXPR_NUM_THREADS",
         "NUMBA_NUM_THREADS",
+        "POLARS_MAX_THREADS",
         "ENABLE_IPC",
     ]:
         env_vars[var] = os.environ.get(var)
@@ -2319,7 +2320,15 @@ def test_threadpool_limitation_in_child_context(context, n_jobs, inner_max_num_t
 @pytest.mark.thread_unsafe  # involves global mutable state in os.environ
 @with_multiprocessing
 @parametrize("n_jobs", [2, -1])
-@parametrize("var_name", ["OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"])
+@parametrize(
+    "var_name",
+    [
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "OMP_NUM_THREADS",
+        "POLARS_MAX_THREADS",
+    ],
+)
 @parametrize("context", [parallel_config, parallel_backend])
 def test_threadpool_limitation_in_child_override(context, n_jobs, var_name):
     # Check that environment variables set by the user on the main process
@@ -2354,6 +2363,41 @@ def test_threadpool_limitation_in_child_override(context, n_jobs, var_name):
             del os.environ[var_name]
         else:
             os.environ[var_name] = original_var_value
+
+
+@pytest.mark.thread_unsafe  # involves global mutable state in os.environ
+@with_multiprocessing
+@parametrize("n_jobs", [2, -1])
+def test_threadpool_limitation_in_child_polars_default(n_jobs):
+    # Check that loky workers automatically set POLARS_MAX_THREADS when it is
+    # unset in the parent process, and honor inner_max_num_threads.
+    eff_n_jobs = effective_n_jobs(n_jobs)
+    if eff_n_jobs == 1:
+        pytest.skip("Skip test when n_jobs == 1")
+
+    get_reusable_executor(reuse=True).shutdown()
+
+    def _get_env(var_name):
+        return os.environ.get(var_name)
+
+    var_name = "POLARS_MAX_THREADS"
+    original_var_value = os.environ.pop(var_name, None)
+    try:
+        expected = str(max(cpu_count() // eff_n_jobs, 1))
+        results = Parallel(backend="loky", n_jobs=n_jobs)(
+            delayed(_get_env)(var_name) for _ in range(2)
+        )
+        assert results == [expected, expected]
+
+        with parallel_config("loky", inner_max_num_threads=1):
+            results = Parallel(n_jobs=n_jobs)(
+                delayed(_get_env)(var_name) for _ in range(2)
+            )
+            assert results == ["1", "1"]
+    finally:
+        if original_var_value is not None:
+            os.environ[var_name] = original_var_value
+        get_reusable_executor(reuse=True).shutdown()
 
 
 @with_multiprocessing
