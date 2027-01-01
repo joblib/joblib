@@ -18,6 +18,8 @@ from joblib._utils import eval_expr
         "1/0",
         "1//0",
         "1%0",
+        "(-1)**0.5",
+        "True",
     ],
 )
 def test_eval_expr_invalid(expr):
