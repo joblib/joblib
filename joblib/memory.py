@@ -764,7 +764,9 @@ class MemorizedFunc(Logger):
                 previous_source = "".join(
                     source_lines[old_first_line - 1 : old_first_line - 1 + num_lines]
                 )
-                possible_collision = previous_source.rstrip() == old_func_code.rstrip()
+                possible_collision = (
+                    previous_source.rstrip() == old_func_code.rstrip()
+                )
             else:
                 possible_collision = source_file.startswith("<doctest ")
             if possible_collision:

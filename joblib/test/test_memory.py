@@ -386,7 +386,9 @@ def test_memory_name_collision(tmpdir):
 
 
 @parametrize("interactive", [False, True])
-def test_memory_name_collision_different_source_lengths(tmp_path, monkeypatch, interactive):
+def test_memory_name_collision_different_source_lengths(
+    tmp_path, monkeypatch, interactive
+):
     # Emulate two functions defined in one IPython cell or Python source file.
     # The first definition is longer than the second definition.
     source = (
