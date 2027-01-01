@@ -12,6 +12,7 @@ import asyncio
 import datetime
 import functools
 import inspect
+import linecache
 import logging
 import os
 import pydoc
@@ -748,16 +749,22 @@ class MemorizedFunc(Logger):
         # code block.
         elif old_first_line != first_line and source_file is not None:
             if os.path.exists(source_file):
-                _, func_name = get_func_name(self.func, resolv_alias=False)
-                num_lines = len(func_code.split("\n"))
                 with tokenize.open(source_file) as f:
-                    on_disk_func_code = f.readlines()[
-                        old_first_line - 1 : old_first_line - 1 + num_lines - 1
-                    ]
-                on_disk_func_code = "".join(on_disk_func_code)
-                possible_collision = (
-                    on_disk_func_code.rstrip() == old_func_code.rstrip()
+                    source_lines = f.readlines()
+            elif source_file.startswith("<ipython-input-"):
+                # IPython stores the source of interactive cells in linecache.
+                source_lines = linecache.getlines(source_file)
+            else:
+                source_lines = []
+
+            if source_lines:
+                # Compare the old definition using its own length, even if the
+                # new definition has a different number of lines.
+                num_lines = len(old_func_code.splitlines())
+                previous_source = "".join(
+                    source_lines[old_first_line - 1 : old_first_line - 1 + num_lines]
                 )
+                possible_collision = previous_source.rstrip() == old_func_code.rstrip()
             else:
                 possible_collision = source_file.startswith("<doctest ")
             if possible_collision:

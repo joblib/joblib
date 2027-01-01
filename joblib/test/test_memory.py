@@ -9,6 +9,7 @@ Test the memory module.
 import datetime
 import functools
 import gc
+import linecache
 import logging
 import os
 import os.path
@@ -382,6 +383,39 @@ def test_memory_name_collision(tmpdir):
 
     assert len(warninfo) == 1
     assert "collision" in str(warninfo[0].message)
+
+
+@parametrize("interactive", [False, True])
+def test_memory_name_collision_different_source_lengths(tmp_path, monkeypatch, interactive):
+    # Emulate two functions defined in one IPython cell or Python source file.
+    # The first definition is longer than the second definition.
+    source = (
+        "def func(x):\n"
+        "    result = x + 1\n"
+        "    return result\n"
+        "first = func\n"
+        "def func(x):\n"
+        "    return x + 2\n"
+    )
+    if interactive:
+        filename = "<ipython-input-1-0123456789ab>"
+        monkeypatch.setitem(
+            linecache.cache,
+            filename,
+            (len(source), None, source.splitlines(keepends=True), filename),
+        )
+    else:
+        filename = str(tmp_path / "collision.py")
+        Path(filename).write_text(source, encoding="utf-8")
+    namespace = {"__name__": "__main__"}
+    exec(compile(source, filename, "exec"), namespace)
+    memory = Memory(location=tmp_path / "cache", verbose=0)
+    first = memory.cache(namespace["first"])
+    second = memory.cache(namespace["func"])
+    assert first.func_id == second.func_id
+    assert first(1) == 2
+    with warns(JobLibCollisionWarning, match="Possible name collisions"):
+        assert second(1) == 3
 
 
 def test_memory_warning_lambda_collisions(tmpdir):

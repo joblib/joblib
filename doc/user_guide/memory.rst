@@ -300,8 +300,13 @@ Gotchas
      >>> import re
      >>> func.func_id = func2.func_id = re.sub(r'\[\d+\]>', '>', func.func_id)
 
-  As long as the same session is used, there are no collisions, although
-  joblib does warn you that you are doing something dangerous::
+  A collision can also occur when two functions with the same name are
+  defined in one IPython cell. In either case, the warning is not a guarantee
+  that cached results are correct: use distinct function names if both
+  cached functions need to remain callable.
+
+  In the same session, joblib warns you that you are doing something
+  dangerous::
 
     >>> func(1)
     Running a different func(1)
