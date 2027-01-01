@@ -760,7 +760,11 @@ class MemorizedFunc(Logger):
             if source_lines:
                 # Compare the old definition using its own length, even if the
                 # new definition has a different number of lines.
-                num_lines = len(old_func_code.splitlines())
+                # Count physical source lines, not Unicode line separators
+                # that may appear inside string literals.
+                num_lines = old_func_code.count("\n") + (
+                    not old_func_code.endswith("\n")
+                )
                 previous_source = "".join(
                     source_lines[old_first_line - 1 : old_first_line - 1 + num_lines]
                 )
