@@ -97,6 +97,8 @@ def limit(max_=None):
 @limit(max_=MAX_VALUE)
 def eval_(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if isinstance(node.value, bool):
+            raise TypeError(node)
         return node.value
     elif isinstance(node, ast.BinOp):  # <left> <operator> <right>
         left = eval_(node.left)
@@ -105,7 +107,10 @@ def eval_(node):
             raise ValueError(
                 f"Numeric literal {left}**{right} is too large, max is {MAX_VALUE}."
             )
-        return operators[type(node.op)](left, right)
+        result = operators[type(node.op)](left, right)
+        if isinstance(result, complex):
+            raise TypeError(node)
+        return result
     elif isinstance(node, ast.UnaryOp):  # <operator> <operand> e.g., -1
         return operators[type(node.op)](eval_(node.operand))
     else:
