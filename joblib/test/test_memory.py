@@ -19,6 +19,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -443,6 +444,31 @@ def test_memory_name_collision_with_unicode_line_separator(tmp_path, separator):
     assert first(1) == 2
     with warns(JobLibCollisionWarning, match="Possible name collisions"):
         assert second(1) == 3
+
+
+def test_memory_different_definitions_from_unknown_source(tmp_path, monkeypatch):
+    # A synthetic filename other than a recognized IPython or doctest cell
+    # does not establish that the old definition is still present on disk.
+    source = (
+        "def func(x):\n    return x + 1\nfirst = func\ndef func(x):\n    return x + 2\n"
+    )
+    filename = "<dynamic-source>"
+    monkeypatch.setitem(
+        linecache.cache,
+        filename,
+        (len(source), None, source.splitlines(keepends=True), filename),
+    )
+    namespace = {"__name__": "__main__"}
+    exec(compile(source, filename, "exec"), namespace)
+    memory = Memory(location=tmp_path / "cache", verbose=0)
+    first = memory.cache(namespace["first"])
+    second = memory.cache(namespace["func"])
+    assert first.func_id == second.func_id
+    assert first(1) == 2
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert second(1) == 3
+    assert not any(isinstance(w.message, JobLibCollisionWarning) for w in caught)
 
 
 def test_memory_warning_lambda_collisions(tmpdir):
