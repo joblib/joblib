@@ -148,13 +148,15 @@ def test_hash_numpy_arrays(three_np_arrays):
     assert hash(arr1) != hash(arr1.T)
 
 
-class _UnitArray(np.ndarray):
-    """Picklable ndarray subclass used by test_hash_numpy_subclass_state."""
+if np is not None:
 
-    def __new__(cls, data, unit):
-        obj = np.asarray(data).view(cls)
-        obj._unit = unit
-        return obj
+    class _UnitArray(np.ndarray):
+        """Picklable ndarray subclass used by test_hash_numpy_subclass_state."""
+
+        def __new__(cls, data, unit):
+            obj = np.asarray(data).view(cls)
+            obj._unit = unit
+            return obj
 
 
 @with_numpy
