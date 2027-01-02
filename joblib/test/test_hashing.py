@@ -147,6 +147,28 @@ def test_hash_numpy_arrays(three_np_arrays):
 
     assert hash(arr1) != hash(arr1.T)
 
+class _UnitArray(np.ndarray):
+    """Picklable ndarray subclass used by test_hash_numpy_subclass_state."""
+
+    def __new__(cls, data, unit):
+        obj = np.asarray(data).view(cls)
+        obj._unit = unit
+        return obj
+
+
+@with_numpy
+def test_hash_numpy_subclass_state():
+    """Regression test for joblib#2004.
+
+    Arrays with the same data but different subclass state (e.g. units)
+    must not hash to the same value.
+    """
+
+    arr_m = _UnitArray([1.0, 2.0], "m")
+    arr_km = _UnitArray([1.0, 2.0], "km")
+
+    assert hash(arr_m) != hash(arr_km)
+
 
 def test_hash_numpy_dict_of_arrays(three_np_arrays):
     arr1, arr2, arr3 = three_np_arrays

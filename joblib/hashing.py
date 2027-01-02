@@ -245,8 +245,23 @@ class NumpyHasher(Hasher):
             # We also return the dtype and the shape, to distinguish
             # different views on the same data with different dtypes.
 
+            # Hash the state added by ndarray subclasses (e.g. units on an
+            # astropy Quantity), so arrays with the same data but different
+            # extra attributes do not get the same hash. Normal ndarray
+            # instances keep the previous representation for backwards
+            # compatibility.
+            if isinstance(obj, self.np.memmap):
+                # memmap carries an mmap object in its state that cannot be
+                # pickled, and is already represented by its data, dtype,
+                # shape and strides.
+                state = None
+            elif type(obj) is not self.np.ndarray:
+                state = obj.__getstate__()
+            else:
+                state = None
+
             # The object will be pickled by the pickler hashed at the end.
-            obj = (klass, ("HASHED", obj.dtype, obj.shape, obj.strides))
+            obj = (klass, ("HASHED", obj.dtype, obj.shape, obj.strides, state))
         elif isinstance(obj, self.np.dtype):
             # numpy.dtype consistent hashing is tricky to get right. This comes
             # from the fact that atomic np.dtype objects are interned:
