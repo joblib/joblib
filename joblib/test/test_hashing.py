@@ -147,6 +147,7 @@ def test_hash_numpy_arrays(three_np_arrays):
 
     assert hash(arr1) != hash(arr1.T)
 
+
 class _UnitArray(np.ndarray):
     """Picklable ndarray subclass used by test_hash_numpy_subclass_state."""
 
